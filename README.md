@@ -57,6 +57,7 @@ ilac_takip_uygulamasi/
 ├── firebase_tests/       # Güvenlik kuralı testleri ve emülatör örnek verisi (Node.js)
 ├── firestore.rules       # Firestore güvenlik kuralları
 ├── DATA_MODEL.md         # Veri modeli: koleksiyonlar, alanlar, yetkiler
+├── ENTEGRASYON_PLANI.md  # Ekranların veri katmanına bağlanma planı
 ├── ocr_python/           # Python OCR ve tarih tespit betikleri
 ├── pubspec.yaml          # Flutter bağımlılıkları
 └── README.md             # Bu rehber
@@ -68,7 +69,7 @@ Hikmet'in ayrı Flutter projesi ilk aşamada `hikmet_flutter/` gibi ayrı bir kl
 
 # 🔥 Firebase ve backend
 
-Bu bölüm Firebase kurulumunu, veri katmanının ekranlardan nasıl kullanılacağını ve testlerin nasıl çalıştırılacağını anlatır. Veri modelinin ayrıntıları (koleksiyonlar, alanlar, kim neyi yapabilir) [DATA_MODEL.md](DATA_MODEL.md) dosyasındadır. Sorular için: Tuana.
+Bu bölüm Firebase kurulumunu, veri katmanının ekranlardan nasıl kullanılacağını ve testlerin nasıl çalıştırılacağını anlatır. Veri modelinin ayrıntıları (koleksiyonlar, alanlar, kim neyi yapabilir) [DATA_MODEL.md](DATA_MODEL.md) dosyasındadır. Ekranların bu veri katmanına nasıl bağlanacağı (kişi başı plan ve alınan kararlar) [ENTEGRASYON_PLANI.md](ENTEGRASYON_PLANI.md) dosyasındadır. Sorular için: Tuana.
 
 ## Firebase projesi
 
