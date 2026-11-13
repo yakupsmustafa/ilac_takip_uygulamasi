@@ -1,7 +1,8 @@
 // 6. adım: repository'lerin yaptığı okuma/yazma işlemlerinin kurallarla denenmesi.
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { Timestamp, createEnv, seed, seedFamily, serverTime } from './helpers.js';
+import { Timestamp, createEnv, seed, seedFamily } from './helpers.js';
+import { F, contact, intakeLog, medication, schedule } from './fixtures.js';
 
 let env;
 before(async () => { env = await createEnv(); });
@@ -12,25 +13,6 @@ beforeEach(async () => {
 });
 
 const as = (uid) => env.authenticatedContext(uid).firestore();
-const F = 'families/fam1';
-
-const medication = (over = {}) => ({
-  customName: 'Tansiyon', officialName: null, barcode: null, activeIngredient: null,
-  purpose: null, dosage: '1 tablet', mealRelation: 'ac', colorTag: 'kirmizi',
-  pillShape: 'yuvarlak', visualDescription: null, expiryMonth: '2028-12',
-  photoPath: null, notifyFamilyOnTaken: false, note: null, active: true,
-  createdBy: 'fatma', createdAt: serverTime(), updatedAt: serverTime(), ...over,
-});
-const schedule = (over = {}) => ({
-  medicationId: 'm1', time: '08:30', timeSlot: 'sabah', daysOfWeek: [],
-  startDate: '2026-11-13', endDate: null, active: true, createdAt: serverTime(), ...over,
-});
-const intakeLog = (over = {}) => ({
-  medicationId: 'm1', scheduleId: 's1', medicationName: 'Tansiyon',
-  scheduledDate: '2026-11-13', scheduledTime: '08:30', status: 'taken',
-  takenAt: serverTime(), recordedBy: 'fatma', source: 'elder', ...over,
-});
-
 describe('ilaçlar ve saatler', () => {
   test('yaşlı ilacı saatleriyle tek işlemde ekler (saveWithTimes)', async () => {
     const db = as('fatma');
@@ -96,10 +78,7 @@ describe('alım kayıtları', () => {
 
 describe('acil kişiler ve sağlık ölçümleri', () => {
   test('yaşlı acil kişi ekler; öncelikli kişiler sorgulanır', async () => {
-    await assertSucceeds(as('fatma').doc(`${F}/emergencyContacts/c1`).set({
-      name: 'Ahmet', relationship: 'Oğlum', phoneNumber: '05550000002',
-      isPrimary: true, createdAt: serverTime(),
-    }));
+    await assertSucceeds(as('fatma').doc(`${F}/emergencyContacts/c1`).set(contact()));
     await assertSucceeds(as('ahmet').collection(`${F}/emergencyContacts`)
       .where('isPrimary', '==', true).get());
     await assertFails(as('mehmet').collection(`${F}/emergencyContacts`).get());

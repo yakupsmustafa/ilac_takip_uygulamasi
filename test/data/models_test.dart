@@ -353,5 +353,46 @@ void main() {
           () => HealthRecord(id: '', measuredAt: created, recordedBy: 'u1').toMap(),
           throwsArgumentError);
     });
+
+    // Sınırlar firestore.rules ile aynı (validation.test.js).
+    test('HealthRecord değer aralıkları', () {
+      HealthRecord rec(
+              {int? sys, int? dia, int? pulse, int? sugar, String? note}) =>
+          HealthRecord(
+              id: '',
+              measuredAt: created,
+              systolic: sys,
+              diastolic: dia,
+              pulse: pulse,
+              bloodSugar: sugar,
+              note: note,
+              recordedBy: 'u1');
+      expect(rec(sys: 300, dia: 200).toMap()['systolic'], 300);
+      expect(rec(pulse: 20).toMap()['pulse'], 20);
+      expect(() => rec(sys: 301, dia: 80).toMap(), throwsArgumentError);
+      expect(() => rec(sys: 120, dia: 29).toMap(), throwsArgumentError);
+      expect(() => rec(sys: 80, dia: 120).toMap(), throwsArgumentError);
+      expect(() => rec(sys: 80, dia: 80).toMap(), throwsArgumentError);
+      expect(() => rec(pulse: 251).toMap(), throwsArgumentError);
+      expect(() => rec(sugar: 801).toMap(), throwsArgumentError);
+      expect(() => rec(pulse: 70, note: 'a' * 501).toMap(), throwsArgumentError);
+    });
+
+    test('EmergencyContact uzunluk sınırları', () {
+      final c = EmergencyContact(
+          id: '', name: 'Ahmet', relationship: 'Oğlum', phoneNumber: '05551234567');
+      expect(c.copyWith(phoneNumber: '1' * 15).toMap()['phoneNumber'], '1' * 15);
+      expect(() => c.copyWith(phoneNumber: '1' * 16).toMap(), throwsArgumentError);
+      expect(() => c.copyWith(name: 'a' * 101).toMap(), throwsArgumentError);
+      expect(() => c.copyWith(relationship: 'a' * 51).toMap(), throwsArgumentError);
+    });
+
+    test('Medication metin uzunlukları', () {
+      final m = Medication(id: '', customName: 'a' * 100, createdBy: 'u1');
+      expect(m.toMap()['customName'], 'a' * 100);
+      expect(() => m.copyWith(customName: 'a' * 101).toMap(), throwsArgumentError);
+      expect(() => m.copyWith(barcode: '1' * 51).toMap(), throwsArgumentError);
+      expect(() => m.copyWith(note: 'a' * 1001).toMap(), throwsArgumentError);
+    });
   });
 }

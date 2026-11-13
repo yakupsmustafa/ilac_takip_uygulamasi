@@ -269,25 +269,5 @@ describe('davet koduyla katılma', () => {
   });
 });
 
-// ----------------------------------------- Alt koleksiyonlara temel erişim
-describe('alt koleksiyonlara erişim (temel)', () => {
-  test('üye ve yaşlı ilaçları okur/ekler; yabancı erişemez', async () => {
-    await seedFamily(env, { elderUid: 'fatma' });
-    const med = { customName: 'Tansiyon', active: true };
-    await assertSucceeds(as('ahmet').doc('families/fam1/medications/m1').set(med));
-    await assertSucceeds(as('fatma').doc('families/fam1/medications/m2').set(med));
-    await assertSucceeds(as('fatma').collection('families/fam1/medications').get());
-    await assertFails(as('mehmet').collection('families/fam1/medications').get());
-    await assertFails(as('mehmet').doc('families/fam1/medications/m3').set(med));
-  });
-
-  test('yaşlı ilacı silemez (pasifleştirir), üye silebilir', async () => {
-    await seedFamily(env, { elderUid: 'fatma' });
-    await env.withSecurityRulesDisabled(async (ctx) => {
-      await ctx.firestore().doc('families/fam1/medications/m1').set({ customName: 'X', active: true });
-    });
-    await assertFails(as('fatma').doc('families/fam1/medications/m1').delete());
-    await assertSucceeds(as('fatma').doc('families/fam1/medications/m1').update({ active: false }));
-    await assertSucceeds(as('ahmet').doc('families/fam1/medications/m1').delete());
-  });
-});
+// Alt koleksiyonlara erişim ve alan doğrulamaları: care_data.test.js ve
+// validation.test.js.

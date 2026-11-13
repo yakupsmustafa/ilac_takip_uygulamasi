@@ -15,6 +15,21 @@ class HealthRecord {
     this.note,
   });
 
+  /// Kabul edilen değer aralıkları (firestore.rules ile aynı). Ekranlar
+  /// giriş kontrolünde bunları kullanabilir.
+  static const (int, int) systolicRange = (50, 300);
+  static const (int, int) diastolicRange = (30, 200);
+  static const (int, int) pulseRange = (20, 250);
+  static const (int, int) bloodSugarRange = (20, 800);
+  static const int maxNoteLength = 500;
+
+  static void _checkRange(String label, int? value, (int, int) range) {
+    if (value != null && (value < range.$1 || value > range.$2)) {
+      throw ArgumentError(
+          '$label ${range.$1}–${range.$2} arasında olmalı: $value');
+    }
+  }
+
   final String id;
   final DateTime measuredAt;
 
@@ -63,6 +78,16 @@ class HealthRecord {
     }
     if ((systolic == null) != (diastolic == null)) {
       throw ArgumentError('Tansiyon için büyük ve küçük değer birlikte girilmeli');
+    }
+    if (systolic != null && systolic! <= diastolic!) {
+      throw ArgumentError('Büyük tansiyon küçük tansiyondan büyük olmalı');
+    }
+    _checkRange('Büyük tansiyon', systolic, systolicRange);
+    _checkRange('Küçük tansiyon', diastolic, diastolicRange);
+    _checkRange('Nabız', pulse, pulseRange);
+    _checkRange('Kan şekeri', bloodSugar, bloodSugarRange);
+    if (note != null && note!.length > maxNoteLength) {
+      throw ArgumentError('Not en fazla $maxNoteLength karakter olabilir');
     }
     if (recordedBy.isEmpty) throw ArgumentError('recordedBy boş olamaz');
     return {

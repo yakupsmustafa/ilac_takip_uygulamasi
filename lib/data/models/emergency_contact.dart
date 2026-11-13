@@ -44,7 +44,14 @@ class EmergencyContact {
   Map<String, dynamic> toMap() {
     final phone = normalizePhone(phoneNumber);
     if (name.trim().isEmpty) throw ArgumentError('name boş olamaz');
-    if (phone.replaceAll('+', '').length < 7) {
+    if (name.trim().length > 100) {
+      throw ArgumentError('name en fazla 100 karakter olabilir');
+    }
+    if (relationship.trim().length > 50) {
+      throw ArgumentError('relationship en fazla 50 karakter olabilir');
+    }
+    final digitCount = phone.replaceAll('+', '').length;
+    if (digitCount < 7 || digitCount > 15) {
       throw ArgumentError('phoneNumber geçersiz: $phoneNumber');
     }
     return {

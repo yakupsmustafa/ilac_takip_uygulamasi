@@ -4,7 +4,9 @@ rules_version = '2';
 // Belgeler ve yetkiler: DATA_MODEL.md (bölüm 3 ve 4)
 //
 // 5. adım: users, families, inviteCodes ve davet koduyla katılma akışı.
-// 7. adım: alt koleksiyonların alan doğrulamaları ve kapsamlı testler.
+// 6. adım: alım kaydını geri alma.
+// 7. adım: alt koleksiyonların alan doğrulamaları (aşağıda "Alan doğrulama
+//          yardımcıları"), doz kilidi ve rol–kaynak uyumu.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -160,32 +162,240 @@ service cloud.firestore {
       allow delete: if isMemberOf(familyId);
 
       // ---------------------------------------------- Alt koleksiyonlar
-      // (Alan doğrulamaları 7. adımda eklenecek.)
+      // Her yazmada belgenin son hâli (request.resource.data) doğrulanır:
+      // yalnızca bilinen alanlar, doğru tipler, kod listesindeki değerler ve
+      // makul uzunluklar. Alan listeleri DATA_MODEL.md bölüm 3 ile aynıdır.
 
+      function rd() {
+        return request.resource.data;
+      }
+
+      // ---- medications (DATA_MODEL.md 3.3)
       match /medications/{medicationId} {
-        allow read, create, update: if canAccessFamily(familyId);
+        allow read: if canAccessFamily(familyId);
+
+        allow create: if canAccessFamily(familyId)
+          && validMedication(rd())
+          && rd().createdBy == uid()
+          && rd().createdAt == request.time
+          && rd().updatedAt == request.time;
+
+        // Oluşturan ve oluşturma zamanı değişmez; her güncellemede updatedAt yenilenir.
+        allow update: if canAccessFamily(familyId)
+          && validMedication(rd())
+          && rd().createdBy == resource.data.createdBy
+          && rd().createdAt == resource.data.createdAt
+          && rd().updatedAt == request.time;
+
+        // Yaşlı silemez; uygulamada "sil" active: false yapar.
         allow delete: if isMemberOf(familyId);
       }
 
+      // ---- schedules (DATA_MODEL.md 3.4) — her saat ayrı belge
       match /schedules/{scheduleId} {
-        allow read, create, update: if canAccessFamily(familyId);
+        allow read: if canAccessFamily(familyId);
+
+        // İlaç aynı toplu yazmada oluşturulabilir (existsAfter).
+        allow create: if canAccessFamily(familyId)
+          && validSchedule(rd())
+          && existsAfter(/databases/$(database)/documents/families/$(familyId)/medications/$(rd().medicationId))
+          && rd().createdAt == request.time;
+
+        // İlaç ve saat sabittir (saat değişirse eski belge kapatılıp yenisi
+        // açılır; böylece eski alım kayıtlarının kimliği bozulmaz).
+        allow update: if canAccessFamily(familyId)
+          && validSchedule(rd())
+          && onlyChanges(['active', 'daysOfWeek', 'endDate']);
+
         allow delete: if isMemberOf(familyId);
       }
 
+      // ---- intakeLogs (DATA_MODEL.md 3.5) — kimlik: {scheduleId}_{YYYY-MM-DD}
       match /intakeLogs/{logId} {
-        allow read, create, update: if canAccessFamily(familyId);
+        allow read: if canAccessFamily(familyId);
+
+        allow create: if canAccessFamily(familyId)
+          && validIntakeLog(rd())
+          && logId == rd().scheduleId + '_' + rd().scheduledDate;
+
+        // Doz kilidi: "alındı" kaydı değiştirilemez; yalnızca "atlandı"
+        // kaydı "alındı"ya çevrilebilir. Hatalı işaretleme silinerek geri alınır.
+        allow update: if canAccessFamily(familyId)
+          && validIntakeLog(rd())
+          && onlyChanges(['status', 'takenAt', 'recordedBy', 'source'])
+          && resource.data.status == 'skipped'
+          && rd().status == 'taken';
+
         // Geri alma: aile üyesi her kaydı, yaşlı yalnızca kendi işaretlemesini.
         allow delete: if isMemberOf(familyId)
           || (isElderOf(familyId) && resource.data.recordedBy == uid());
       }
 
+      // ---- emergencyContacts (DATA_MODEL.md 3.6)
       match /emergencyContacts/{contactId} {
-        allow read, write: if canAccessFamily(familyId);
+        allow read, delete: if canAccessFamily(familyId);
+
+        allow create: if canAccessFamily(familyId)
+          && validContact(rd())
+          && rd().createdAt == request.time;
+
+        allow update: if canAccessFamily(familyId)
+          && validContact(rd())
+          && rd().createdAt == resource.data.createdAt;
       }
 
+      // ---- healthRecords (DATA_MODEL.md 3.7)
       match /healthRecords/{recordId} {
-        allow read, write: if canAccessFamily(familyId);
+        allow read, delete: if canAccessFamily(familyId);
+
+        allow create: if canAccessFamily(familyId)
+          && validHealthRecord(rd())
+          && rd().recordedBy == uid();
+
+        allow update: if canAccessFamily(familyId)
+          && validHealthRecord(rd())
+          && rd().recordedBy == resource.data.recordedBy;
       }
+
+      // Kayıt, işaretleyen kişinin rolüyle uyumlu olmalı.
+      function sourceMatchesRole(source) {
+        return (source == 'elder' && isElderOf(familyId))
+          || (source == 'family' && isMemberOf(familyId));
+      }
+
+      function validIntakeLog(d) {
+        return d.keys().hasOnly(['medicationId', 'scheduleId', 'medicationName', 'scheduledDate',
+                                 'scheduledTime', 'status', 'takenAt', 'recordedBy', 'source'])
+          && d.keys().hasAll(['medicationId', 'scheduleId', 'medicationName', 'scheduledDate',
+                              'scheduledTime', 'status', 'takenAt', 'recordedBy', 'source'])
+          && str(d.medicationId, 1, 200)
+          && str(d.scheduleId, 1, 200)
+          && str(d.medicationName, 0, 200)
+          && isDayKey(d.scheduledDate)
+          && isTime(d.scheduledTime)
+          && d.status in ['taken', 'skipped']
+          && d.source in ['elder', 'family']
+          && sourceMatchesRole(d.source)
+          && d.recordedBy == uid()
+          && d.takenAt == request.time;
+      }
+    }
+
+    // ------------------------------------------- Alan doğrulama yardımcıları
+
+    function str(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+
+    function optStr(v, max) {
+      return v == null || str(v, 0, max);
+    }
+
+    function optIn(v, values) {
+      return v == null || v in values;
+    }
+
+    function intIn(v, lo, hi) {
+      return v is int && v >= lo && v <= hi;
+    }
+
+    function optIntIn(v, lo, hi) {
+      return v == null || intIn(v, lo, hi);
+    }
+
+    // Boşluktan ibaret olmayan ad.
+    function name(v, max) {
+      return str(v, 1, max) && v.trim().size() > 0;
+    }
+
+    function isDayKey(v) {
+      return v is string && v.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isTime(v) {
+      return v is string && v.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function validMedication(d) {
+      return d.keys().hasOnly(['customName', 'officialName', 'barcode', 'activeIngredient', 'purpose',
+                               'dosage', 'mealRelation', 'colorTag', 'pillShape', 'visualDescription',
+                               'expiryMonth', 'photoPath', 'notifyFamilyOnTaken', 'note', 'active',
+                               'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['customName', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && name(d.customName, 100)
+        && optStr(d.get('officialName', null), 200)
+        && optStr(d.get('barcode', null), 50)
+        && optStr(d.get('activeIngredient', null), 200)
+        && optStr(d.get('purpose', null), 200)
+        && optStr(d.get('dosage', null), 100)
+        && optIn(d.get('mealRelation', null), ['ac', 'tok', 'farketmez'])
+        && optIn(d.get('colorTag', null), ['kirmizi', 'mavi', 'sari', 'yesil', 'beyaz', 'mor'])
+        && optIn(d.get('pillShape', null), ['yuvarlak', 'kapsul', 'surup', 'damla', 'diger'])
+        && optStr(d.get('visualDescription', null), 300)
+        && (d.get('expiryMonth', null) == null
+            || (d.expiryMonth is string && d.expiryMonth.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')))
+        && optStr(d.get('photoPath', null), 300)
+        && d.get('notifyFamilyOnTaken', false) is bool
+        && optStr(d.get('note', null), 1000)
+        && d.active is bool
+        && d.createdBy is string
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function validSchedule(d) {
+      return d.keys().hasOnly(['medicationId', 'time', 'timeSlot', 'daysOfWeek', 'startDate',
+                               'endDate', 'active', 'createdAt'])
+        && d.keys().hasAll(['medicationId', 'time', 'timeSlot', 'daysOfWeek', 'startDate',
+                            'active', 'createdAt'])
+        && str(d.medicationId, 1, 200)
+        && isTime(d.time)
+        && d.timeSlot in ['sabah', 'ogle', 'aksam', 'gece']
+        // Boş liste = her gün; aksi hâlde 1 (Pzt) – 7 (Paz), tekrarsız.
+        && d.daysOfWeek is list
+        && d.daysOfWeek.hasOnly([1, 2, 3, 4, 5, 6, 7])
+        && d.daysOfWeek.toSet().size() == d.daysOfWeek.size()
+        && isDayKey(d.startDate)
+        && (d.get('endDate', null) == null
+            || (isDayKey(d.endDate) && d.endDate >= d.startDate))
+        && d.active is bool
+        && d.createdAt is timestamp;
+    }
+
+    function validContact(d) {
+      return d.keys().hasOnly(['name', 'relationship', 'phoneNumber', 'isPrimary', 'createdAt'])
+        && d.keys().hasAll(['name', 'relationship', 'phoneNumber', 'isPrimary', 'createdAt'])
+        && name(d.name, 100)
+        && str(d.relationship, 0, 50)
+        // Uygulama boşluk/tireleri temizler: yalnızca rakam, başta isteğe bağlı +.
+        && d.phoneNumber is string
+        && d.phoneNumber.matches('^[+]?[0-9]{7,15}$')
+        && d.isPrimary is bool
+        && d.createdAt is timestamp;
+    }
+
+    // Değer aralıkları HealthRecord sınıfındaki sınırlarla aynıdır.
+    function validHealthRecord(d) {
+      let sys = d.get('systolic', null);
+      let dia = d.get('diastolic', null);
+      let pulse = d.get('pulse', null);
+      let sugar = d.get('bloodSugar', null);
+      return d.keys().hasOnly(['measuredAt', 'systolic', 'diastolic', 'pulse', 'bloodSugar',
+                               'note', 'recordedBy'])
+        && d.keys().hasAll(['measuredAt', 'recordedBy'])
+        // Ölçüm zamanı ileri bir tarih olamaz (saat farkı için 1 saat pay).
+        && d.measuredAt is timestamp
+        && d.measuredAt <= request.time + duration.value(1, 'h')
+        && (sys != null || dia != null || pulse != null || sugar != null)
+        // Tansiyonun büyük ve küçük değeri birlikte girilir.
+        && (sys == null) == (dia == null)
+        && optIntIn(sys, 50, 300)
+        && optIntIn(dia, 30, 200)
+        && (sys == null || sys > dia)
+        && optIntIn(pulse, 20, 250)
+        && optIntIn(sugar, 20, 800)
+        && optStr(d.get('note', null), 500)
+        && d.recordedBy is string;
     }
 
     // ------------------------------------------------------- inviteCodes

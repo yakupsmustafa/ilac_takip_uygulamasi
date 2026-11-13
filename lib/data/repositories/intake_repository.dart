@@ -85,6 +85,10 @@ class IntakeRepository {
   /// Aynı doz daha önce "alındı" işaretlendiyse kayda dokunmaz ve
   /// [MarkResult.alreadyTaken] döner (iki kez basmaya karşı doz kilidi).
   /// Daha önce "atlandı" denmişse "alındı"ya çevrilir.
+  ///
+  /// [uid] oturumdaki kullanıcı, [source] onun rolü olmalıdır (yaşlının
+  /// telefonu [IntakeSource.elder], aile paneli [IntakeSource.family]);
+  /// güvenlik kuralları uyuşmayan kaydı reddeder.
   Future<MarkResult> markTaken(
     String familyId, {
     required Medication medication,

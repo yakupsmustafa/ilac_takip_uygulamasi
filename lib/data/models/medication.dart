@@ -101,10 +101,31 @@ class Medication {
 
   /// Firestore'a yazılacak hâli. `createdAt`/`updatedAt` boşsa sunucu saati
   /// yazılır. Geçersiz bir `expiryMonth` yazılmaya çalışılırsa hata verir.
+  /// Metin alanlarının en fazla uzunlukları (firestore.rules ile aynı).
+  static void _checkLengths(Map<String, (String?, int)> fields) {
+    fields.forEach((field, v) {
+      final (value, max) = v;
+      if (value != null && value.length > max) {
+        throw ArgumentError('$field en fazla $max karakter olabilir');
+      }
+    });
+  }
+
   Map<String, dynamic> toMap() {
     if (customName.trim().isEmpty) {
       throw ArgumentError('customName boş olamaz');
     }
+    _checkLengths({
+      'customName': (customName.trim(), 100),
+      'officialName': (officialName, 200),
+      'barcode': (barcode, 50),
+      'activeIngredient': (activeIngredient, 200),
+      'purpose': (purpose, 200),
+      'dosage': (dosage, 100),
+      'visualDescription': (visualDescription, 300),
+      'photoPath': (photoPath, 300),
+      'note': (note, 1000),
+    });
     if (expiryMonth != null && !Formats.isExpiryMonth(expiryMonth)) {
       throw ArgumentError('expiryMonth "YYYY-MM" olmalı: $expiryMonth');
     }

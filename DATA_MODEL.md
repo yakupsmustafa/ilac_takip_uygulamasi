@@ -236,7 +236,18 @@ Belge kimliği = koddur: 6 karakter, karışıklık yaratan karakterler (`0, O, 
 | `users/{uid}` | Sadece kendi belgesi | Sadece kendi belgesi | ✘ |
 | `inviteCodes/{code}` | Üretir; kendi ailesinin kodlarını listeler | Kodu bilerek okur ve tek seferlik kullanır | Listeleyemez |
 
-Kurallar 7. adımda `firestore.rules` dosyasına yazılacak ve otomatik testlerle denenecek.
+Kurallar `firestore.rules` dosyasındadır ve `firebase_tests/` altındaki otomatik testlerle denenir.
+
+### 4.1 Alan doğrulamaları
+
+Her yazmada belgenin son hâli kontrol edilir. Kurala uymayan yazma `permission-denied` hatasıyla reddedilir. Aynı sınırlar model sınıflarının `toMap()` metodunda da vardır; böylece uygulama hatalı veriyi göndermeden önce Türkçe bir hata verir.
+
+- **Genel:** Yalnızca bölüm 3'teki alanlar yazılabilir. Kod alanları yalnızca listedeki değerleri alır. Zaman damgaları sunucu saatidir (`createdAt`, `updatedAt`, `takenAt`).
+- **medications:** `customName` boş olamaz ve en fazla 100 karakterdir. Diğer metinler en fazla 50–300 karakter, `note` en fazla 1000 karakterdir. `expiryMonth` `YYYY-MM` biçimindedir. Oluşturan kişi kendisidir ve `createdBy`/`createdAt` sonradan değişmez. Her güncellemede `updatedAt` yenilenir.
+- **schedules:** `time` `SS:dd` biçimindedir. `daysOfWeek` boş liste (her gün) ya da tekrarsız 1–7 değerlerinden oluşur. `endDate` `startDate`'ten önce olamaz. İlaç var olmalıdır. Sonradan yalnızca `active`, `daysOfWeek` ve `endDate` değişir. Saat değişirse eski belge kapatılır, yenisi açılır.
+- **intakeLogs:** Belge kimliği `{scheduleId}_{scheduledDate}` olmalıdır. `recordedBy` işaretleyen kişinin kendisidir. `source` rolüyle uyumludur: yaşlı → `elder`, aile → `family`. **Doz kilidi:** "alındı" kaydı değiştirilemez; yalnızca "atlandı" kaydı "alındı"ya çevrilebilir.
+- **emergencyContacts:** `name` boş olamaz (en fazla 100 karakter). `relationship` en fazla 50 karakterdir. `phoneNumber` yalnızca rakamlardan oluşur (başta `+` olabilir) ve 7–15 hanedir.
+- **healthRecords:** En az bir değer girilir. Tansiyonun iki değeri birlikte girilir ve büyük değer küçükten büyüktür. Değerler tam sayıdır ve şu aralıklarda olmalıdır: büyük tansiyon 50–300, küçük tansiyon 30–200, nabız 20–250, şeker 20–800 (`HealthRecord.systolicRange` vb.). `measuredAt` ileri bir tarih olamaz. `recordedBy` kaydeden kişidir ve değişmez.
 
 ## 5. Mevcut kodlardan geçiş (eşleştirme tablosu)
 
@@ -282,4 +293,4 @@ Bu geçişi her ekip üyesi kendi ekranında yapmak zorunda kalmasın diye Tuana
 
 ---
 
-*Sürüm 1.1 · 13 Kasım 2026 (5. adım: `families.joinedWithCode`, `inviteCodes.elderName`) · Değişiklik önerileri için Tuana'ya yazın veya bu dosya üzerinde Pull Request açın.*
+*Sürüm 1.2 · 13 Kasım 2026 (7. adım: alan doğrulamaları, bölüm 4.1) · Değişiklik önerileri için Tuana'ya yazın veya bu dosya üzerinde Pull Request açın.*
