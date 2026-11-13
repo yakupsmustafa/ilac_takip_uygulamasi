@@ -53,7 +53,8 @@ class Medication {
   /// Son kullanma ayı, `"YYYY-MM"`.
   final String? expiryMonth;
 
-  /// Kutu fotoğrafının yeri (biçimi 8. adımda kesinleşecek).
+  /// Fotoğraf varsa `"medicationPhotos/{id}"` (bkz. [MedicationPhoto]); yalnızca
+  /// MedicationPhotoRepository yazar.
   final String? photoPath;
   final bool notifyFamilyOnTaken;
   final String? note;

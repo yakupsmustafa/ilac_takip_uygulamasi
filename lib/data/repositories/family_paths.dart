@@ -12,6 +12,9 @@ class FamilyPaths {
   CollectionReference<Map<String, dynamic>> medications(String familyId) =>
       family(familyId).collection('medications');
 
+  CollectionReference<Map<String, dynamic>> medicationPhotos(String familyId) =>
+      family(familyId).collection('medicationPhotos');
+
   CollectionReference<Map<String, dynamic>> schedules(String familyId) =>
       family(familyId).collection('schedules');
 

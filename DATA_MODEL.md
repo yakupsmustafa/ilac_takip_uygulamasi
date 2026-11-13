@@ -25,6 +25,7 @@
 users/{uid}                                  Kullanıcı profili (aile üyesi veya yaşlı)
 families/{familyId}                          Bir yaşlının bakım grubu (1 aile = 1 yaşlı)
   ├─ medications/{medicationId}              İlaçlar (ilaç kartı)
+  ├─ medicationPhotos/{medicationId}         İlaç kutusunun küçültülmüş fotoğrafı
   ├─ schedules/{scheduleId}                  İlaç saatleri (her saat ayrı belge)
   ├─ intakeLogs/{scheduleId}_{YYYY-MM-DD}    Alım kayıtları ("aldım")
   ├─ emergencyContacts/{contactId}           Acil durum kişileri
@@ -88,7 +89,7 @@ Yaman'ın, Hikmet'in ve Joud'un ilaç alanlarının birleşimidir (eşleştirme 
 | `pillShape` | `"yuvarlak"` \| `"kapsul"` \| `"surup"` \| `"damla"` \| `"diger"` \| null | | İlacın biçimi |
 | `visualDescription` | string \| null | | Görünüm tarifi (ör. "Kırmızı-beyaz kutudaki küçük pembe hap") |
 | `expiryMonth` | string \| null | | Son kullanma ayı, `"YYYY-MM"` |
-| `photoPath` | string \| null | | Kutu fotoğrafının yeri (biçimi 8. adımda kesinleşecek, bkz. bölüm 6) |
+| `photoPath` | string \| null | | Fotoğraf varsa `"medicationPhotos/{medicationId}"` (bkz. 3.9). Yalnızca `MedicationPhotoRepository` yazar. |
 | `notifyFamilyOnTaken` | bool | ✔ | Alındığında aileye haber verilsin mi (varsayılan `false`) |
 | `note` | string \| null | | Serbest not |
 | `active` | bool | ✔ | İlaç kullanılmaya devam ediyor mu (silmek yerine pasifleştirilebilir) |
@@ -225,6 +226,23 @@ Belge kimliği = koddur: 6 karakter, karışıklık yaratan karakterler (`0, O, 
 2. Yaşlının telefonunda uygulama açılır, "Yaşlıyım" seçilir, kod girilir → telefon anonim giriş yapar, `families.elderUid` ve `users/{uid}` (`role: "elder"`) yazılır, kod kullanıldı olarak işaretlenir.
 3. Başka bir aile üyesi eklemek için `type: "member"` kodu üretilir; yeni üye kendi hesabıyla giriş yapıp kodu girer → `memberUids` listesine eklenir.
 
+### 3.9 `families/{familyId}/medicationPhotos/{medicationId}` — İlaç fotoğrafları
+
+Belge kimliği = ilacın kimliğidir (her ilacın en fazla bir fotoğrafı olur). Fotoğraf, ilaç listesi her yüklendiğinde boşuna inmesin diye ilaç belgesinde değil, bu ayrı belgede tutulur. Firebase Storage kullanılmaz; bu sayede proje kart gerektirmeyen ücretsiz Spark planında kalır.
+
+| Alan | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `data` | Bytes | ✔ | Fotoğrafın kendisi (base64 metin değil, ham bayt; en fazla 700 KB) |
+| `contentType` | string | ✔ | `"image/jpeg"` (uygulama her zaman JPEG yazar) veya `"image/png"` |
+| `sizeBytes` | int | ✔ | `data` boyutu |
+| `width`, `height` | int | | Piksel boyutu |
+| `updatedBy` | string | ✔ | Son değiştirenin `uid`'si |
+| `updatedAt` | Timestamp | ✔ | Sunucu saati |
+
+- **Küçültme:** Telefonda yapılır. Uzun kenar en fazla 800 piksel olur ve hedef boyut yaklaşık 300 KB'tır. Saydam PNG beyaz zemine oturtulur. Zaten küçük olan JPEG olduğu gibi kaydedilir.
+- **Kaydetme ve silme:** Fotoğraf belgesi ve ilacın `photoPath` alanı tek işlemde yazılır veya silinir. İlaç silinince fotoğrafı da silinir.
+- **Ekranlardan kullanım:** `MedicationPhotoRepository.savePhoto(...)`, `getPhotoBytes(...)` (→ `Image.memory`), `watchPhoto(...)`, `deletePhoto(...)`.
+
 ## 4. Kim neyi yapabilir? (güvenlik kurallarının özeti)
 
 | Veri | Aile üyesi (`memberUids` içinde) | Yaşlı (`elderUid`) | Başkası |
@@ -232,7 +250,7 @@ Belge kimliği = koddur: 6 karakter, karışıklık yaratan karakterler (`0, O, 
 | `families/{id}` | Okur, günceller | Okur | ✘ |
 | `medications`, `schedules` | Okur, ekler, günceller, siler | Okur, ekler, günceller; "sil" düğmesi kaydı silmez, `active: false` yapar (yanlışlıkla silmeye karşı) | ✘ |
 | `intakeLogs` | Okur, ekler, günceller, siler (geri alma) | Okur, ekler, günceller; yalnızca kendi işaretlemesini geri alır (siler) | ✘ |
-| `emergencyContacts`, `healthRecords` | Okur, ekler, günceller, siler | Okur, ekler, günceller, siler | ✘ |
+| `medicationPhotos`, `emergencyContacts`, `healthRecords` | Okur, ekler, günceller, siler | Okur, ekler, günceller, siler | ✘ |
 | `users/{uid}` | Sadece kendi belgesi | Sadece kendi belgesi | ✘ |
 | `inviteCodes/{code}` | Üretir; kendi ailesinin kodlarını listeler | Kodu bilerek okur ve tek seferlik kullanır | Listeleyemez |
 
@@ -247,6 +265,7 @@ Her yazmada belgenin son hâli kontrol edilir. Kurala uymayan yazma `permission-
 - **schedules:** `time` `SS:dd` biçimindedir. `daysOfWeek` boş liste (her gün) ya da tekrarsız 1–7 değerlerinden oluşur. `endDate` `startDate`'ten önce olamaz. İlaç var olmalıdır. Sonradan yalnızca `active`, `daysOfWeek` ve `endDate` değişir. Saat değişirse eski belge kapatılır, yenisi açılır.
 - **intakeLogs:** Belge kimliği `{scheduleId}_{scheduledDate}` olmalıdır. `recordedBy` işaretleyen kişinin kendisidir. `source` rolüyle uyumludur: yaşlı → `elder`, aile → `family`. **Doz kilidi:** "alındı" kaydı değiştirilemez; yalnızca "atlandı" kaydı "alındı"ya çevrilebilir.
 - **emergencyContacts:** `name` boş olamaz (en fazla 100 karakter). `relationship` en fazla 50 karakterdir. `phoneNumber` yalnızca rakamlardan oluşur (başta `+` olabilir) ve 7–15 hanedir.
+- **medicationPhotos:** `data` ham bayttır, boş olamaz, en fazla 700 KB'tır ve `sizeBytes` ile uyuşur. Fotoğraf yalnızca var olan bir ilaca eklenir. `updatedBy` kaydeden kişidir. İlaçtaki `photoPath` yalnızca `null` veya `medicationPhotos/{kendi kimliği}` olabilir.
 - **healthRecords:** En az bir değer girilir. Tansiyonun iki değeri birlikte girilir ve büyük değer küçükten büyüktür. Değerler tam sayıdır ve şu aralıklarda olmalıdır: büyük tansiyon 50–300, küçük tansiyon 30–200, nabız 20–250, şeker 20–800 (`HealthRecord.systolicRange` vb.). `measuredAt` ileri bir tarih olamaz. `recordedBy` kaydeden kişidir ve değişmez.
 
 ## 5. Mevcut kodlardan geçiş (eşleştirme tablosu)
@@ -264,7 +283,7 @@ Her yazmada belgenin son hâli kontrol edilir. Kurala uymayan yazma `permission-
 | `pillShape` | — | `pillShape` | — |
 | `visualDescription` | — | `visualDescription` | — |
 | `expiryMonth` (`"YYYY-MM"`) | `expiryDate` (`"MM/YYYY"`) | `expiryDate` (DateTime) | — |
-| `photoPath` | `imageBase64` | — | — |
+| `photoPath` + `medicationPhotos` belgesi | `imageBase64` (artık ayrı belgede, ham bayt olarak) | — | — |
 | `notifyFamilyOnTaken` | — | `notifyFamilyOnTaken` | — |
 | `schedules` belgeleri | `times` listesi (her eleman → 1 belge) | `hour`, `minute`, `timeSlot` (1 hatırlatma → 1 belge) | — |
 | `intakeLogs` belgeleri | `isTakenToday`, `history` (`UsageLog`: `scheduledTime` → `scheduledTime`, `actionTime`/`timestamp` → `takenAt`, `isTaken` → `status`) | `isTaken`, `takenAt` | — |
@@ -282,7 +301,6 @@ Bu geçişi her ekip üyesi kendi ekranında yapmak zorunda kalmasın diye Tuana
 | Uygulama ayarları (yazı boyutu, yüksek kontrast, sesli okuma açık/kapalı) | Telefonda (`shared_preferences`) | Hikmet |
 | TİTCK ilaç listesi | Telefonda SQLite (`assets/db/drugs.db`) | Joud |
 | Yerel bildirimler | Telefonda (`flutter_local_notifications`), `schedules` belgelerinden kurulur | Hikmet |
-| İlaç kutusu fotoğrafları | **8. adımda karar verilecek:** Firebase Storage (`families/{familyId}/medications/{medicationId}.jpg`) veya küçültülmüş hâliyle Firestore. O zamana kadar `photoPath` boş bırakılır. | Tuana |
 
 ## 7. Kişisel veriler
 
@@ -293,4 +311,4 @@ Bu geçişi her ekip üyesi kendi ekranında yapmak zorunda kalmasın diye Tuana
 
 ---
 
-*Sürüm 1.2 · 13 Kasım 2026 (7. adım: alan doğrulamaları, bölüm 4.1) · Değişiklik önerileri için Tuana'ya yazın veya bu dosya üzerinde Pull Request açın.*
+*Sürüm 1.3 · 13 Kasım 2026 (8. adım: ilaç fotoğrafları, bölüm 3.9) · Değişiklik önerileri için Tuana'ya yazın veya bu dosya üzerinde Pull Request açın.*

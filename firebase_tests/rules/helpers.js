@@ -9,7 +9,7 @@ import 'firebase/compat/firestore';
 const here = dirname(fileURLToPath(import.meta.url));
 const rulesPath = resolve(here, '..', '..', 'firestore.rules');
 
-export const { FieldValue, Timestamp } = firebase.firestore;
+export const { Blob, FieldValue, Timestamp } = firebase.firestore;
 export const serverTime = () => FieldValue.serverTimestamp();
 export const inHours = (h) => Timestamp.fromMillis(Date.now() + h * 3600 * 1000);
 

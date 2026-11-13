@@ -97,7 +97,7 @@ class MedicationsRepository {
       await _paths
           .medications(familyId)
           .doc(medication.id)
-          .update(forUpdate(medication.toMap()));
+          .update(_editMap(medication));
     } catch (e) {
       throw ServiceException.from(e);
     }
@@ -140,7 +140,7 @@ class MedicationsRepository {
       if (isNew) {
         batch.set(medRef, _newMedicationMap(medication, uid));
       } else {
-        batch.update(medRef, forUpdate(medication.toMap()));
+        batch.update(medRef, _editMap(medication));
       }
 
       final existingTimes = {for (final s in existing) s.time: s};
@@ -185,8 +185,9 @@ class MedicationsRepository {
     }
   }
 
-  /// İlacı ve bütün saatlerini kalıcı olarak siler (sadece aile üyesi).
-  /// Alım geçmişi silinmez; kayıtlardaki `medicationName` sayesinde görünür.
+  /// İlacı, bütün saatlerini ve fotoğrafını kalıcı olarak siler (sadece
+  /// aile üyesi). Alım geçmişi silinmez; kayıtlardaki `medicationName`
+  /// sayesinde görünür.
   Future<void> deleteMedication(String familyId, String medicationId) async {
     try {
       final q = await _paths
@@ -197,28 +198,24 @@ class MedicationsRepository {
       for (final d in q.docs) {
         batch.delete(d.reference);
       }
-      batch.delete(_paths.medications(familyId).doc(medicationId));
+      batch
+        ..delete(_paths.medicationPhotos(familyId).doc(medicationId))
+        ..delete(_paths.medications(familyId).doc(medicationId));
       await batch.commit();
     } catch (e) {
       throw ServiceException.from(e);
     }
   }
 
-  /// İlacın fotoğraf yolunu günceller (8. adımda PhotoService kullanır).
-  Future<void> setPhotoPath(
-      String familyId, String medicationId, String? photoPath) async {
-    try {
-      await _paths.medications(familyId).doc(medicationId).update({
-        'photoPath': photoPath,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    } catch (e) {
-      throw ServiceException.from(e);
-    }
-  }
-
+  // `photoPath`'i yalnızca MedicationPhotoRepository yazar (fotoğrafla aynı
+  // işlemde). Böylece eski bir Medication nesnesiyle yapılan düzenleme
+  // fotoğraf bağlantısını silemez.
   Map<String, dynamic> _newMedicationMap(Medication m, String uid) =>
       m.copyWith(createdBy: uid, active: true).toMap()
+        ..['photoPath'] = null
         ..['createdAt'] = FieldValue.serverTimestamp()
         ..['updatedAt'] = FieldValue.serverTimestamp();
+
+  Map<String, dynamic> _editMap(Medication m) =>
+      forUpdate(m.toMap())..remove('photoPath');
 }

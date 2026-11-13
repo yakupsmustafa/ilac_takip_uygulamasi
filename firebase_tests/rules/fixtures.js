@@ -1,6 +1,6 @@
 // Uygulamanın (lib/data/models toMap) yazdığı belgelerin örnekleri.
 // Her biri kurallara uyan geçerli bir belgedir; testler tek alanı bozarak dener.
-import { serverTime } from './helpers.js';
+import { Blob, serverTime } from './helpers.js';
 
 export const F = 'families/fam1';
 
@@ -31,3 +31,18 @@ export const contact = (over = {}) => ({
 export const healthRecord = (over = {}) => ({
   measuredAt: serverTime(), systolic: 120, diastolic: 80, note: null, recordedBy: 'fatma', ...over,
 });
+
+// Küçük, geçerli bir JPEG başlığı (FF D8 FF) + dolgu.
+export const jpegBytes = (size = 2048) => {
+  const b = new Uint8Array(size);
+  b.set([0xff, 0xd8, 0xff, 0xe0]);
+  return b;
+};
+
+export const photo = (over = {}) => {
+  const data = over.data ?? Blob.fromUint8Array(jpegBytes());
+  return {
+    data, contentType: 'image/jpeg', sizeBytes: data instanceof Blob ? data.toUint8Array().length : 0,
+    width: 800, height: 600, updatedBy: 'fatma', updatedAt: serverTime(), ...over,
+  };
+};

@@ -14,4 +14,5 @@ export 'health_record.dart';
 export 'intake_log.dart';
 export 'invite_code.dart';
 export 'medication.dart';
+export 'medication_photo.dart';
 export 'medication_schedule.dart';

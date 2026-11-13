@@ -138,13 +138,22 @@ void main() {
       expect(history.single.medicationName, 'Tansiyon');
     });
 
-    test('fotoğraf yolu güncellenir ve temizlenir', () async {
+    test('düzenleme fotoğraf bağlantısını (photoPath) silmez', () async {
       final id = await meds.addMedication(
-          fam, const Medication(id: '', customName: 'X'), uid: 'u');
-      await meds.setPhotoPath(fam, id, 'families/$fam/medications/$id.jpg');
-      expect((await meds.getMedication(fam, id))!.photoPath, endsWith('$id.jpg'));
-      await meds.setPhotoPath(fam, id, null);
+          fam, const Medication(id: '', customName: 'X', photoPath: 'yanlis'),
+          uid: 'u');
+      // Yeni ilaçta fotoğraf yoktur; photoPath'i yalnızca fotoğraf deposu yazar.
       expect((await meds.getMedication(fam, id))!.photoPath, isNull);
+      await db
+          .doc('families/$fam/medications/$id')
+          .update({'photoPath': MedicationPhoto.pathFor(id)});
+      final stale = (await meds.getMedication(fam, id))!
+          .copyWith(dosage: '2 tablet', clearPhotoPath: true);
+      await meds.updateMedication(fam, stale);
+      await meds.saveWithTimes(fam, stale, ['09:00'], uid: 'u');
+      final after = (await meds.getMedication(fam, id))!;
+      expect(after.dosage, '2 tablet');
+      expect(after.photoPath, MedicationPhoto.pathFor(id));
     });
   });
 

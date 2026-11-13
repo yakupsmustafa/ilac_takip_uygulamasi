@@ -19,6 +19,7 @@ class FamilyService {
   /// Bir aileyi silerken temizlenen alt koleksiyonlar.
   static const List<String> subcollections = [
     'medications',
+    'medicationPhotos',
     'schedules',
     'intakeLogs',
     'emergencyContacts',
