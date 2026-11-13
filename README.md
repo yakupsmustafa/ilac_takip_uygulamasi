@@ -127,6 +127,7 @@ Geliştirme sırasında gerçek veri tabanı yerine bilgisayardaki **Firebase Em
    ```
 
 - `lib/main_auth_demo.dart`, giriş ve aile ekranlarını denemek için ayrı bir giriş noktasıdır; `lib/main.dart` değişmedi.
+- Ana uygulama (`lib/main.dart`, aile paneli) şimdilik Firebase'i başlatmaz ve yerel modda çalışır. Ekranlar bu veri katmanına bağlandığında Firebase orada da açılacak.
 - Android emülatöründe bilgisayara `10.0.2.2` adresiyle ulaşılır: `--dart-define=EMULATOR_HOST=10.0.2.2` ekleyin.
 - Emülatördeki veriler http://localhost:4000 adresinde görülebilir. Emülatör kapanınca veriler silinir; örnek veri komutu tekrar çalıştırılabilir.
 - `USE_EMULATOR` verilmezse uygulama gerçek Firebase projesine bağlanır.
