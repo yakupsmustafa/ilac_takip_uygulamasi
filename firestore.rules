@@ -174,7 +174,9 @@ service cloud.firestore {
 
       match /intakeLogs/{logId} {
         allow read, create, update: if canAccessFamily(familyId);
-        allow delete: if isMemberOf(familyId);
+        // Geri alma: aile üyesi her kaydı, yaşlı yalnızca kendi işaretlemesini.
+        allow delete: if isMemberOf(familyId)
+          || (isElderOf(familyId) && resource.data.recordedBy == uid());
       }
 
       match /emergencyContacts/{contactId} {

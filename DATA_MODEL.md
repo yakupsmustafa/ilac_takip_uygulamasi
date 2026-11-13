@@ -231,7 +231,7 @@ Belge kimliği = koddur: 6 karakter, karışıklık yaratan karakterler (`0, O, 
 | --- | --- | --- | --- |
 | `families/{id}` | Okur, günceller | Okur | ✘ |
 | `medications`, `schedules` | Okur, ekler, günceller, siler | Okur, ekler, günceller; "sil" düğmesi kaydı silmez, `active: false` yapar (yanlışlıkla silmeye karşı) | ✘ |
-| `intakeLogs` | Okur, ekler, günceller; aile silinirken siler | Okur, ekler, günceller (kendi adına) | ✘ |
+| `intakeLogs` | Okur, ekler, günceller, siler (geri alma) | Okur, ekler, günceller; yalnızca kendi işaretlemesini geri alır (siler) | ✘ |
 | `emergencyContacts`, `healthRecords` | Okur, ekler, günceller, siler | Okur, ekler, günceller, siler | ✘ |
 | `users/{uid}` | Sadece kendi belgesi | Sadece kendi belgesi | ✘ |
 | `inviteCodes/{code}` | Üretir; kendi ailesinin kodlarını listeler | Kodu bilerek okur ve tek seferlik kullanır | Listeleyemez |
