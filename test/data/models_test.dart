@@ -274,6 +274,7 @@ void main() {
       final code = InviteCode(
         code: 'K7M2QX',
         familyId: 'fam1',
+        elderName: 'Fatma',
         type: InviteType.elder,
         createdBy: 'uid_ahmet',
         createdAt: created,
@@ -284,6 +285,7 @@ void main() {
 
       final back = InviteCode.fromMap('K7M2QX', code.toMap());
       expect(back.type, InviteType.elder);
+      expect(back.elderName, 'Fatma');
       expect(back.expiresAt, created.add(InviteCode.validFor));
       expect(back.isUsed, isFalse);
     });

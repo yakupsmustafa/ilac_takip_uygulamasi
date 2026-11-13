@@ -11,6 +11,7 @@ class InviteCode {
   const InviteCode({
     required this.code,
     required this.familyId,
+    required this.elderName,
     required this.type,
     required this.createdBy,
     required this.expiresAt,
@@ -43,6 +44,10 @@ class InviteCode {
   /// Belge kimliği = kod.
   final String code;
   final String familyId;
+
+  /// Yaşlının adı. Yaşlının telefonu henüz aileye bağlı olmadığı için aile
+  /// kaydını okuyamaz; adı koddan öğrenir.
+  final String elderName;
   final InviteType type;
   final String createdBy;
   final DateTime? createdAt;
@@ -63,6 +68,7 @@ class InviteCode {
       InviteCode(
         code: code,
         familyId: (map['familyId'] as String?) ?? '',
+        elderName: (map['elderName'] as String?) ?? '',
         type: InviteType.fromCode(map['type'] as String?) ?? InviteType.member,
         createdBy: (map['createdBy'] as String?) ?? '',
         createdAt: Formats.toDate(map['createdAt']),
@@ -76,6 +82,7 @@ class InviteCode {
     if (familyId.isEmpty) throw ArgumentError('familyId boş olamaz');
     return {
       'familyId': familyId,
+      'elderName': elderName,
       'type': type.code,
       'createdBy': createdBy,
       'createdAt': Formats.timestampOrServer(createdAt),

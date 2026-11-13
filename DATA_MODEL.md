@@ -69,6 +69,7 @@ Belge kimliği = Firebase Authentication `uid`.
 | `memberUids` | string[] | ✔ | Bu yaşlıyı takip eden aile üyeleri |
 | `createdBy` | string | ✔ | Aileyi oluşturan aile üyesinin `uid`'si |
 | `createdAt` | Timestamp | ✔ | |
+| `joinedWithCode` | string | | Son kullanılan davet kodu. Güvenlik kuralı, katılma işleminde kodun aynı işlemde gerçekten kullanıldığını bu alan üzerinden kontrol eder; ekranlar kullanmaz |
 
 ### 3.3 `families/{familyId}/medications/{medicationId}` — İlaç kartı
 
@@ -211,6 +212,7 @@ Belge kimliği = koddur: 6 karakter, karışıklık yaratan karakterler (`0, O, 
 | Alan | Tür | Zorunlu | Açıklama |
 | --- | --- | --- | --- |
 | `familyId` | string | ✔ | Hangi aileye davet |
+| `elderName` | string | ✔ | Yaşlının adı. Yaşlının telefonu bağlanmadan önce aile kaydını okuyamaz (güvenlik kuralı); adını koddan öğrenir |
 | `type` | `"elder"` \| `"member"` | ✔ | Yaşlının telefonunu bağlamak için mi, yeni aile üyesi için mi |
 | `createdBy` | string | ✔ | Kodu üreten aile üyesi |
 | `createdAt` | Timestamp | ✔ | |
@@ -229,10 +231,10 @@ Belge kimliği = koddur: 6 karakter, karışıklık yaratan karakterler (`0, O, 
 | --- | --- | --- | --- |
 | `families/{id}` | Okur, günceller | Okur | ✘ |
 | `medications`, `schedules` | Okur, ekler, günceller, siler | Okur, ekler, günceller; "sil" düğmesi kaydı silmez, `active: false` yapar (yanlışlıkla silmeye karşı) | ✘ |
-| `intakeLogs` | Okur, ekler, günceller | Okur, ekler, günceller (kendi adına) | ✘ |
+| `intakeLogs` | Okur, ekler, günceller; aile silinirken siler | Okur, ekler, günceller (kendi adına) | ✘ |
 | `emergencyContacts`, `healthRecords` | Okur, ekler, günceller, siler | Okur, ekler, günceller, siler | ✘ |
 | `users/{uid}` | Sadece kendi belgesi | Sadece kendi belgesi | ✘ |
-| `inviteCodes/{code}` | Üretir; kendi ailesinin kodlarını okur | Kodu bilerek tek seferlik kullanır | Listeleyemez |
+| `inviteCodes/{code}` | Üretir; kendi ailesinin kodlarını listeler | Kodu bilerek okur ve tek seferlik kullanır | Listeleyemez |
 
 Kurallar 7. adımda `firestore.rules` dosyasına yazılacak ve otomatik testlerle denenecek.
 
@@ -280,4 +282,4 @@ Bu geçişi her ekip üyesi kendi ekranında yapmak zorunda kalmasın diye Tuana
 
 ---
 
-*Sürüm 1.0 · 13 Kasım 2026 · Değişiklik önerileri için Tuana'ya yazın veya bu dosya üzerinde Pull Request açın.*
+*Sürüm 1.1 · 13 Kasım 2026 (5. adım: `families.joinedWithCode`, `inviteCodes.elderName`) · Değişiklik önerileri için Tuana'ya yazın veya bu dosya üzerinde Pull Request açın.*
