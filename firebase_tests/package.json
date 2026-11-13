@@ -2,9 +2,10 @@
   "name": "ilac-takip-firebase-tests",
   "private": true,
   "type": "module",
-  "description": "Firestore guvenlik kurallari testleri (Firebase Emulator ile calisir)",
+  "description": "Firestore guvenlik kurallari testleri ve emulator ornek verisi (Firebase Emulator ile calisir)",
   "scripts": {
-    "test": "node --test --test-concurrency=1 rules/*.test.js"
+    "test": "node --test --test-concurrency=1 rules/*.test.js",
+    "seed": "node seed/seed_demo.js"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^4.0.1",

@@ -53,12 +53,140 @@ ilac_takip_uygulamasi/
 ├── lib/                  # Mevcut Flutter uygulamasının Dart kodları
 ├── android/              # Flutter Android yapılandırması
 ├── ios/                  # Flutter iOS yapılandırması (varsa)
+├── lib/data/             # Firebase veri katmanı: modeller, servisler, repository'ler
+├── firebase_tests/       # Güvenlik kuralı testleri ve emülatör örnek verisi (Node.js)
+├── firestore.rules       # Firestore güvenlik kuralları
+├── DATA_MODEL.md         # Veri modeli: koleksiyonlar, alanlar, yetkiler
 ├── ocr_python/           # Python OCR ve tarih tespit betikleri
 ├── pubspec.yaml          # Flutter bağımlılıkları
 └── README.md             # Bu rehber
 ```
 
 Hikmet'in ayrı Flutter projesi ilk aşamada `hikmet_flutter/` gibi ayrı bir klasörde korunabilir. Bu geçici yapı, tek uygulama hâline entegrasyonun tamamlandığı anlamına gelmez. Klasörler için son karar, ilgili Pull Request incelemesinde verilir.
+
+---
+
+# 🔥 Firebase ve backend
+
+Bu bölüm Firebase kurulumunu, veri katmanının ekranlardan nasıl kullanılacağını ve testlerin nasıl çalıştırılacağını anlatır. Veri modelinin ayrıntıları (koleksiyonlar, alanlar, kim neyi yapabilir) [DATA_MODEL.md](DATA_MODEL.md) dosyasındadır. Sorular için: Tuana.
+
+## Firebase projesi
+
+| | |
+| --- | --- |
+| Proje | `ilac-takip-46e1d` (ücretsiz Spark planı, kart gerekmez) |
+| Giriş | Authentication: e-posta/şifre (aile üyeleri) ve anonim (yaşlının telefonu, davet koduyla) |
+| Veri tabanı | Cloud Firestore, `eur3` (Avrupa), production modu + `firestore.rules` |
+| Fotoğraflar | Firestore'da küçültülmüş olarak (Firebase Storage kullanılmaz) |
+| Uygulamalar | Android ve Web |
+
+Firebase konsoluna erişmek isteyen ekip üyeleri Tuana'dan davet ister.
+
+**Gizli bilgiler:** `lib/firebase_options.dart` ve `android/app/google-services.json` gizli değildir; herkesin aynı projeye bağlanabilmesi için repoda tutulur. Servis hesabı JSON dosyaları, özel anahtarlar, `.env` dosyaları ve şifreler **asla** GitHub'a yüklenmez (`.gitignore` bunları engeller).
+
+## Kurulum (bir kez)
+
+1. Flutter bağımlılıkları:
+
+   ```bash
+   flutter pub get
+   ```
+
+2. Emülatör ve testler için [Node.js](https://nodejs.org) (LTS) ve **Java 21** (Firebase Emulator Java ister) kurulu olmalıdır. Sonra Firebase CLI ve test paketleri:
+
+   ```bash
+   npm install -g firebase-tools
+   ```
+
+   ```bash
+   npm --prefix firebase_tests install
+   ```
+
+3. Gerçek Firebase projesinde işlem yapacaksanız (yalnızca kuralları yayınlarken gerekir): `firebase login`
+
+## Emülatörle çalıştırma (önerilen)
+
+Geliştirme sırasında gerçek veri tabanı yerine bilgisayardaki **Firebase Emulator** kullanılır; böylece gerçek veriler bozulmaz.
+
+1. Bir terminalde emülatörleri başlatın (açık kalsın):
+
+   ```bash
+   firebase emulators:start
+   ```
+
+2. İkinci bir terminalde örnek veriyi yükleyin. Bu komut bir aile üyesi hesabı, "Ayşe Teyze" ailesi, 3 ilaç, son 7 günün kayıtları, acil kişiler, ölçümler ve bir yaşlı davet kodu oluşturur; giriş bilgilerini ekrana yazar:
+
+   ```bash
+   npm --prefix firebase_tests run seed
+   ```
+
+3. Uygulamayı emülatöre bağlı çalıştırın:
+
+   ```bash
+   flutter run -d chrome -t lib/main_auth_demo.dart --dart-define=USE_EMULATOR=true
+   ```
+
+- `lib/main_auth_demo.dart`, giriş ve aile ekranlarını denemek için ayrı bir giriş noktasıdır; `lib/main.dart` değişmedi.
+- Android emülatöründe bilgisayara `10.0.2.2` adresiyle ulaşılır: `--dart-define=EMULATOR_HOST=10.0.2.2` ekleyin.
+- Emülatördeki veriler http://localhost:4000 adresinde görülebilir. Emülatör kapanınca veriler silinir; örnek veri komutu tekrar çalıştırılabilir.
+- `USE_EMULATOR` verilmezse uygulama gerçek Firebase projesine bağlanır.
+
+## Veri katmanını ekranlardan kullanma
+
+Ekranlar Firestore'a doğrudan yazmaz; `lib/data` altındaki hazır sınıfları kullanır. Bu sınıflar alan adlarını, güvenlik kurallarına uygun yazmayı ve Türkçe hata mesajlarını kendisi halleder.
+
+```dart
+import 'package:its/data/models/models.dart';
+import 'package:its/data/repositories/repositories.dart';
+import 'package:its/data/services/auth_service.dart';
+import 'package:its/data/services/family_service.dart';
+
+final meds = MedicationsRepository();
+final intake = IntakeRepository();
+
+// İlaç ve saatlerini tek seferde kaydet
+final id = await meds.saveWithTimes(familyId, medication, ['08:00', '20:00'], uid: uid);
+
+// Bugünün dozları (canlı): her biri ilaç + saat + durum (alındı / atlandı / bekliyor / alınmadı)
+intake.watchDosesForDay(familyId, DateTime.now()).listen((doses) { /* ... */ });
+
+// "Aldım" — aynı doza iki kez basılsa da tek kayıt olur
+await intake.markTaken(familyId,
+    medication: dose.medication, schedule: dose.schedule, day: DateTime.now(),
+    uid: uid, source: IntakeSource.elder);
+```
+
+| Sınıf | Ne yapar | Kullanacak ekranlar |
+| --- | --- | --- |
+| `AuthService` | Aile üyesi kaydı/girişi, yaşlının kodla girişi, çıkış | Giriş ekranları |
+| `FamilyService` | Aile oluşturma, davet kodu, katılma, aileden ayrılma | Aile paneli |
+| `MedicationsRepository` | İlaç ve saat ekleme, düzenleme, pasifleştirme, silme | İlaç ekleme, ilaç kartları (Yaman) |
+| `IntakeRepository` | Bugünün dozları, "aldım" / "atladım" / geri al, geçmiş | Yaşlı ana ekranı (Hikmet), aile paneli (Yaman) |
+| `MedicationPhotoRepository` | Kutu fotoğrafını küçültüp kaydetme, okuma, silme | İlaç ekleme (Yaman) |
+| `EmergencyContactsRepository` | Acil kişiler, öncelikli kişi | Acil durum ekranı (Hikmet) |
+| `HealthRecordsRepository` | Tansiyon, nabız, şeker ölçümleri | Sağlık takibi (Hikmet) |
+
+Hatalar `ServiceException` olarak gelir; `e.message` doğrudan ekranda gösterilebilir.
+
+## Testler
+
+```bash
+flutter test test/data
+```
+
+Güvenlik kuralı testleri emülatörü kendisi açıp kapatır (`demo-` ile başlayan proje kimliği yalnızca emülatörde çalışır):
+
+```bash
+firebase emulators:exec --only firestore --project demo-ilac-takip "npm --prefix firebase_tests test"
+```
+
+## Güvenlik kurallarını yayınlama
+
+`firestore.rules` değişikliği Pull Request ile `main`'e alındıktan sonra Tuana yayınlar:
+
+```bash
+firebase deploy --only firestore:rules
+```
 
 ---
 
