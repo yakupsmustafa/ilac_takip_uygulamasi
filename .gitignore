@@ -46,3 +46,19 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Gizli bilgiler (asla GitHub'a yuklenmez)
+# Not: lib/firebase_options.dart ve android/app/google-services.json gizli degildir,
+# ekibin ayni Firebase projesine baglanabilmesi icin repoda tutulur.
+*-firebase-adminsdk-*.json
+service-account*.json
+serviceAccountKey*.json
+.env
+.env.*
+
+# Firebase CLI ve Emulator gecici dosyalari
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+database-debug.log*

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "800709312942",
+    "project_id": "ilac-takip-46e1d",
+    "storage_bucket": "ilac-takip-46e1d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:800709312942:android:0c109cf94bfdd90b1b883f",
+        "android_client_info": {
+          "package_name": "com.example.its"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAgLFONrqlHlAH5sqnNye3xurYaNHgqz0I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
