@@ -1,0 +1,30 @@
+{
+  "_aciklama": "Python (tools/turkish_text.py) ve Dart (lib/features/drug_match/turkish_text.dart) normalleştirmesinin aynı sonucu verdiğini kontrol eden ortak test vakaları.",
+  "normalize": [
+    ["İSTANBUL", "istanbul"],
+    ["ISPARTA", "isparta"],
+    ["IŞIK", "isik"],
+    ["Şeker Çözeltisi", "seker cozeltisi"],
+    ["DİDERAL", "dideral"],
+    ["DIDERAL", "dideral"],
+    ["ARVELES 25 MG FİLM KAPLI TABLET, 20 ADET", "arveles 25 mg film kapli tablet 20 adet"],
+    ["Beloc Zok 100 mg", "beloc zok 100 mg"],
+    ["  PAROL   500mg  ", "parol 500mg"],
+    ["% 0,4 LIDODEKS", "0 4 lidodeks"],
+    ["ÜÖĞÇŞIİ üöğçşıi", "uogcsii uogcsii"],
+    ["", ""]
+  ],
+  "extract_brand": [
+    ["ONADRON 0.75 MG TABLET, 100 TABLET", "ONADRON"],
+    ["ARVELES 25 MG FİLM KAPLI TABLET, 20 ADET", "ARVELES"],
+    ["PAROL PLUS 250 MG/150 MG/50 MG TABLET", "PAROL PLUS"],
+    ["APRANAX FORT 550 MG FİLM KAPLI TABLET, 10 ADET", "APRANAX FORT"],
+    ["% 0,4 LIDODEKS %5 DEKSTROZ İÇİNDE I.V. İNFÜZYON İÇİN ÇÖZELTİ, 250 ML SETLİ", "LIDODEKS"],
+    ["CALCIMAX-D3 1000 MG / 880 IU EFERVESAN TABLET, 30 ADET", "CALCIMAX-D3"],
+    ["Beloc Zok 100 mg Kontrollü Salımlı Film Kaplı Tablet, 20 adet", "Beloc Zok"],
+    ["MEDLAZİD MR 60 MG UZATILMIŞ SALIMLI TABLET, 60 ADET", "MEDLAZİD"],
+    ["ISOPTIN KKH 120 mg UZATILMIŞ SALIMLI TABLET, 50 ADET", "ISOPTIN KKH"],
+    ["T-8 KAPSÜL, 16 ADET", "T-8"],
+    ["LUSTRAL 50 MG ÇENTİKLİ FİLM KAPLI TABLET, 56 ADET", "LUSTRAL"]
+  ]
+}
