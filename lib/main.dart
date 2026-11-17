@@ -1,11 +1,20 @@
-import 'dart:ui';
-import 'package:flutter/material.dart';
-import 'family_panel_screen.dart';
 
-void main() {
+import 'package:firebase_core/firebase_core.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'data/services/firebase_env.dart';
+import 'firebase_options.dart';
+import 'screens/auth/auth_gate.dart';
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // yakup başkan hikmet baba Firebase ayarlarını eklediğinde aşağıdaki satırı aktif edecek saygilarla:
-  // await Firebase.initializeApp();
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  await FirebaseEnv.connectToEmulatorsIfRequested();
+
   runApp(const IlacTakipApp());
 }
 
@@ -17,18 +26,11 @@ class IlacTakipApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'İlaç Takip Sistemi',
-      scrollBehavior: const MaterialScrollBehavior().copyWith(
-        dragDevices: {
-          PointerDeviceKind.touch,
-          PointerDeviceKind.mouse,
-          PointerDeviceKind.trackpad,
-        },
-      ),
       theme: ThemeData(
         useMaterial3: true,
         colorSchemeSeed: const Color(0xFF2C5E58),
       ),
-      home: const FamilyPanelScreen(),
+      home: AuthGate(),
     );
   }
 }
