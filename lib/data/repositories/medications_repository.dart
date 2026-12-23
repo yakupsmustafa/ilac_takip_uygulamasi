@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/models.dart';
 import '../services/service_exception.dart';
 import 'family_paths.dart';
+import 'medication_photo_repository.dart';
 
 /// İlaç kartları ve ilaç saatleri (DATA_MODEL.md 3.3, 3.4).
 ///
@@ -14,7 +15,7 @@ import 'family_paths.dart';
 /// ```
 class MedicationsRepository {
   MedicationsRepository({FirebaseFirestore? firestore})
-      : _paths = FamilyPaths(firestore ?? FirebaseFirestore.instance);
+    : _paths = FamilyPaths(firestore ?? FirebaseFirestore.instance);
 
   final FamilyPaths _paths;
 
@@ -24,19 +25,39 @@ class MedicationsRepository {
 
   /// Ailenin ilaçlarını canlı dinler (varsayılan: sadece aktif olanlar),
   /// ada göre sıralı.
-  Stream<List<Medication>> watchMedications(String familyId,
-      {bool includeInactive = false}) {
+  Stream<List<Medication>> watchMedications(
+    String familyId, {
+    bool includeInactive = false,
+  }) {
     return _paths.medications(familyId).snapshots().map((q) {
-      final list = q.docs
-          .map((d) => Medication.fromMap(d.id, d.data()))
-          .where((m) => includeInactive || m.active)
-          .toList()
-        ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+      final list =
+          q.docs
+              .map((d) => Medication.fromMap(d.id, d.data()))
+              .where((m) => includeInactive || m.active)
+              .toList()
+            ..sort(
+              (a, b) => a.displayName.toLowerCase().compareTo(
+                b.displayName.toLowerCase(),
+              ),
+            );
       return list;
     });
   }
 
-  Future<Medication?> getMedication(String familyId, String medicationId) async {
+  /// Sesli okumada eski bir oturumun önbelleğindeki adları kullanma.
+  Future<List<Medication>> currentCards(String familyId) async {
+    final snapshot = await _paths.medications(familyId)
+        .get(const GetOptions(source: Source.server));
+    return snapshot.docs
+        .map((doc) => Medication.fromMap(doc.id, doc.data()))
+        .where((card) => card.active)
+        .toList();
+  }
+
+  Future<Medication?> getMedication(
+    String familyId,
+    String medicationId,
+  ) async {
     try {
       final s = await _paths.medications(familyId).doc(medicationId).get();
       return s.exists ? Medication.fromMap(s.id, s.data()!) : null;
@@ -47,18 +68,28 @@ class MedicationsRepository {
 
   /// Ailenin ilaç saatlerini canlı dinler (varsayılan: sadece aktif olanlar),
   /// saate göre sıralı.
-  Stream<List<MedicationSchedule>> watchSchedules(String familyId,
-      {bool includeInactive = false}) {
-    return _paths.schedules(familyId).snapshots().map((q) => q.docs
-        .map((d) => MedicationSchedule.fromMap(d.id, d.data()))
-        .where((s) => includeInactive || s.active)
-        .toList()
-      ..sort((a, b) => a.time.compareTo(b.time)));
+  Stream<List<MedicationSchedule>> watchSchedules(
+    String familyId, {
+    bool includeInactive = false,
+  }) {
+    return _paths
+        .schedules(familyId)
+        .snapshots()
+        .map(
+          (q) =>
+              q.docs
+                  .map((d) => MedicationSchedule.fromMap(d.id, d.data()))
+                  .where((s) => includeInactive || s.active)
+                  .toList()
+                ..sort((a, b) => a.time.compareTo(b.time)),
+        );
   }
 
   /// Bir ilacın aktif saatleri.
   Future<List<MedicationSchedule>> getSchedulesOf(
-      String familyId, String medicationId) async {
+    String familyId,
+    String medicationId,
+  ) async {
     try {
       final q = await _paths
           .schedules(familyId)
@@ -77,8 +108,11 @@ class MedicationsRepository {
   // ---------------------------------------------------------------- Yazma
 
   /// Yeni ilaç ekler, yeni kimliği döndürür.
-  Future<String> addMedication(String familyId, Medication medication,
-      {required String uid}) async {
+  Future<String> addMedication(
+    String familyId,
+    Medication medication, {
+    required String uid,
+  }) async {
     try {
       final ref = _paths.medications(familyId).doc();
       await ref.set(_newMedicationMap(medication, uid));
@@ -118,11 +152,17 @@ class MedicationsRepository {
     required String uid,
     List<int> daysOfWeek = const [],
     DateTime? startDate,
+    PreparedPhoto? photo,
+    bool removePhoto = false,
+    bool familyFormOnly = false,
   }) async {
     final wanted = times.toSet().toList()..sort();
     final invalid = wanted.where((t) => !Formats.isTime(t)).toList();
     if (invalid.isNotEmpty) {
-      throw ServiceException('invalid-time', 'Geçersiz saat: ${invalid.join(', ')}');
+      throw ServiceException(
+        'invalid-time',
+        'Geçersiz saat: ${invalid.join(', ')}',
+      );
     }
     if (wanted.isEmpty) {
       throw const ServiceException('no-time', 'En az bir ilaç saati ekleyin.');
@@ -137,10 +177,43 @@ class MedicationsRepository {
           : await getSchedulesOf(familyId, medication.id);
 
       final batch = _db.batch();
+      final fields = isNew
+          ? _newMedicationMap(medication, uid)
+          : _editMap(medication);
+      if (!isNew && familyFormOnly) {
+        // Aile formunda bulunmayan doz, şekil ve benzeri alanları koru.
+        fields.removeWhere(
+          (key, _) => !const {
+            'customName',
+            'officialName',
+            'note',
+            'expiryMonth',
+            'updatedAt',
+          }.contains(key),
+        );
+      }
+      final photoRef = _paths.medicationPhotos(familyId).doc(medRef.id);
+      if (photo != null) {
+        batch.set(
+          photoRef,
+          MedicationPhoto(
+            medicationId: medRef.id,
+            bytes: photo.bytes,
+            contentType: photo.contentType,
+            width: photo.width,
+            height: photo.height,
+            updatedBy: uid,
+          ).toMap(),
+        );
+        fields['photoPath'] = MedicationPhoto.pathFor(medRef.id);
+      } else if (removePhoto && !isNew) {
+        batch.delete(photoRef);
+        fields['photoPath'] = null;
+      }
       if (isNew) {
-        batch.set(medRef, _newMedicationMap(medication, uid));
+        batch.set(medRef, fields);
       } else {
-        batch.update(medRef, _editMap(medication));
+        batch.update(medRef, fields);
       }
 
       final existingTimes = {for (final s in existing) s.time: s};
@@ -168,7 +241,10 @@ class MedicationsRepository {
 
   /// İlacı kullanımdan kaldırır: ilaç ve saatleri pasifleşir, geçmiş kalır.
   /// Yaşlının "sil" düğmesi bunu kullanmalıdır.
-  Future<void> deactivateMedication(String familyId, String medicationId) async {
+  Future<void> deactivateMedication(
+    String familyId,
+    String medicationId,
+  ) async {
     try {
       final schedules = await getSchedulesOf(familyId, medicationId);
       final batch = _db.batch()
@@ -207,8 +283,8 @@ class MedicationsRepository {
     }
   }
 
-  // `photoPath`'i yalnızca MedicationPhotoRepository yazar (fotoğrafla aynı
-  // işlemde). Böylece eski bir Medication nesnesiyle yapılan düzenleme
+  // photoPath yalnızca fotoğrafla aynı işlemde değişir.
+  // Böylece eski bir Medication nesnesiyle yapılan düzenleme
   // fotoğraf bağlantısını silemez.
   Map<String, dynamic> _newMedicationMap(Medication m, String uid) =>
       m.copyWith(createdBy: uid, active: true).toMap()

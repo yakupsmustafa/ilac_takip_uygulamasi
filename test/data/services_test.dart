@@ -60,6 +60,21 @@ void main() {
     });
   });
 
+  test('aynı yaşlı yeniden bağlanınca oluşturma zamanı korunur', () async {
+    await addFamilyUser('ahmet');
+    final (family, first) = await families.createFamily(uid: 'ahmet', elderName: 'Fatma');
+    await families.joinAsElder(uid: 'fatma', code: first.code);
+    final profile = db.doc('users/fatma');
+    final before = (await profile.get()).data()!['createdAt'];
+    final next = await families.createInvite(
+      uid: 'ahmet', familyId: family.id, type: InviteType.elder,
+    );
+    await expectLater(families.joinAsElder(uid: 'ahmet', code: next.code),
+        throwsCode('profile-conflict'));
+    await families.joinAsElder(uid: 'fatma', code: next.code);
+    expect((await profile.get()).data()!['createdAt'], before);
+  });
+
   group('FamilyService.checkInvite', () {
     late InviteCode invite;
 

@@ -319,7 +319,7 @@ service cloud.firestore {
 
     // Boşluktan ibaret olmayan ad.
     function name(v, max) {
-      return str(v, 1, max) && v.trim().size() > 0;
+      return str(v, 1, max) && !v.matches('^[[:space:]]*$');
     }
 
     function isDayKey(v) {

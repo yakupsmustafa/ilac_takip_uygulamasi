@@ -170,11 +170,23 @@ class FamilyService {
         displayName: invite.elderName,
         familyIds: [invite.familyId],
       );
+      final profile = _users.doc(uid);
+      final previous = await profile.get();
       final batch = _db.batch()
         ..update(_invites.doc(invite.code), _usedFields(uid))
         ..update(_families.doc(invite.familyId),
-            {'elderUid': uid, 'joinedWithCode': invite.code})
-        ..set(_users.doc(uid), elderUser.toMap());
+            {'elderUid': uid, 'joinedWithCode': invite.code});
+      if (previous.exists) {
+        final user = AppUser.fromMap(uid, previous.data()!);
+        if (!user.isElder || user.familyIds.length != 1 ||
+            user.familyIds.single != invite.familyId) {
+          throw const ServiceException('profile-conflict',
+              'Mevcut oturum başka bir profile bağlı. Önce çıkış yapın.');
+        }
+        batch.update(profile, {'displayName': elderUser.displayName});
+      } else {
+        batch.set(profile, elderUser.toMap());
+      }
       await batch.commit();
 
       // Artık bağlı: güncel aile kaydı okunabilir.

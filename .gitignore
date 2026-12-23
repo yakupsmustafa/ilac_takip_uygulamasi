@@ -31,6 +31,15 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/android/build/
+/android/.kotlin/
+*.bak
+/Sunum.ps1
+/Sunum-WiFi.ps1
+/SUNUM_NOTLARI.md
+/ENTEGRASYON_TESLIM_2026-12-13.md
+/Ilac_Dostum_Codex_Devir_Teslim.pdf
+/hikmet_flutter/build/
 /coverage/
 
 # Symbolication related

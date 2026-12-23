@@ -23,8 +23,12 @@ class FirebaseEnv {
   /// `Firebase.initializeApp` sonrasında bir kez çağrılır.
   static Future<void> connectToEmulatorsIfRequested() async {
     if (!useEmulator || _connected) return;
-    FirebaseFirestore.instance.useFirestoreEmulator(emulatorHost, firestorePort);
-    await FirebaseAuth.instance.useAuthEmulator(emulatorHost, authPort);
+    // USB ile adb reverse kullanırken 127.0.0.1 telefonun kendisi olmalı.
+    const mapHost = emulatorHost == 'localhost';
+    await FirebaseAuth.instance.useAuthEmulator(emulatorHost, authPort,
+        automaticHostMapping: mapHost);
+    FirebaseFirestore.instance.useFirestoreEmulator(emulatorHost, firestorePort,
+        automaticHostMapping: mapHost);
     _connected = true;
     debugPrint('Firebase Emulator kullanılıyor ($emulatorHost)');
   }

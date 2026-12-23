@@ -34,8 +34,11 @@ class AuthService {
   Stream<User?> authStateChanges() => _auth.authStateChanges();
 
   /// Kullanıcı profilini canlı dinler (profil yoksa null).
-  Stream<AppUser?> watchAppUser(String uid) => _userDoc(uid).snapshots().map(
-      (s) => s.exists ? AppUser.fromMap(s.id, s.data()!) : null);
+  // Davet batch'i henüz sunucuda onaylanmadan aile dinleyicilerini başlatma.
+  Stream<AppUser?> watchAppUser(String uid) => _userDoc(uid)
+      .snapshots(includeMetadataChanges: true)
+      .where((s) => !s.metadata.hasPendingWrites)
+      .map((s) => s.exists ? AppUser.fromMap(s.id, s.data()!) : null);
 
   Future<AppUser?> getAppUser(String uid) async {
     try {

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/services/auth_service.dart';
+import '../../data/services/service_exception.dart';
 import 'auth_widgets.dart';
 
 /// Aile üyesi: e-posta ve şifre ile giriş / kayıt.
@@ -23,6 +24,7 @@ class _FamilyAuthScreenState extends State<FamilyAuthScreen> {
   bool _registerMode = false;
   bool _busy = false;
   bool _hidePassword = true;
+  String? _error;
 
   @override
   void dispose() {
@@ -33,8 +35,11 @@ class _FamilyAuthScreenState extends State<FamilyAuthScreen> {
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() => _busy = true);
+    if (_busy || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       if (_registerMode) {
         await _auth.registerFamilyMember(
@@ -50,7 +55,7 @@ class _FamilyAuthScreenState extends State<FamilyAuthScreen> {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (e) {
-      if (mounted) showMessage(context, e);
+      if (mounted) setState(() => _error = ServiceException.from(e).message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -79,6 +84,9 @@ class _FamilyAuthScreenState extends State<FamilyAuthScreen> {
       children: [
         Form(
           key: _formKey,
+          onChanged: () {
+            if (_error != null) setState(() => _error = null);
+          },
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -131,6 +139,17 @@ class _FamilyAuthScreenState extends State<FamilyAuthScreen> {
             ],
           ),
         ),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            liveRegion: true,
+            child: Text(_error!,
+                style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.error)),
+          ),
+        ],
         const SizedBox(height: 24),
         BigButton(
           label: _registerMode ? 'Kayıt ol' : 'Giriş yap',
@@ -141,7 +160,10 @@ class _FamilyAuthScreenState extends State<FamilyAuthScreen> {
         TextButton(
           onPressed: _busy
               ? null
-              : () => setState(() => _registerMode = !_registerMode),
+              : () => setState(() {
+                    _registerMode = !_registerMode;
+                    _error = null;
+                  }),
           child: Text(
             _registerMode
                 ? 'Zaten hesabım var, giriş yap'

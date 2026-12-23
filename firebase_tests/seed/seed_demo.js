@@ -17,6 +17,10 @@ const { Timestamp } = firebase.firestore;
 
 // Uygulama emülatöre bu proje kimliğiyle bağlanır (.firebaserc).
 const PROJECT_ID = process.env.SEED_PROJECT_ID ?? 'ilac-takip-46e1d';
+const presentation = process.argv.includes('--presentation');
+if (presentation && PROJECT_ID !== 'demo-ilac-takip') {
+  throw new Error('Sunum yalnızca demo-ilac-takip projesinde çalışır.');
+}
 const HOST = '127.0.0.1'; // yalnızca bu bilgisayardaki emülatör
 const AUTH_PORT = 9099;
 const FIRESTORE_PORT = 8080;
@@ -108,7 +112,7 @@ async function seedFirestore(uid) {
     projectId: PROJECT_ID,
     firestore: { host: HOST, port: FIRESTORE_PORT },
   });
-  await env.clearFirestore();
+  if (!presentation) await env.clearFirestore();
 
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -183,7 +187,17 @@ async function seedFirestore(uid) {
 }
 
 await checkEmulators();
-await resetAuth();
+if (presentation) {
+  const res = await fetch(
+    `http://${HOST}:${FIRESTORE_PORT}/v1/projects/${PROJECT_ID}/databases/(default)/documents:listCollectionIds`,
+    { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: '{}' },
+  );
+  if (!res.ok || (await res.json()).collectionIds?.length) {
+    throw new Error('Boş bir demo veritabanı gerekli.');
+  }
+} else {
+  await resetAuth();
+}
 const uid = await createDemoUser();
 console.log(`Emülatöre örnek veri yükleniyor (proje: ${PROJECT_ID})`);
 await seedFirestore(uid);

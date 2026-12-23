@@ -1,6 +1,8 @@
 // 5. adım: kullanıcı profili, aile oluşturma ve davet koduyla katılma kuralları.
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { strict as assert } from 'node:assert';
+import { medication, schedule, intakeLog } from './fixtures.js';
 import {
   Timestamp, createEnv, inHours, seedFamily, seedInvite, serverTime,
 } from './helpers.js';
@@ -197,6 +199,50 @@ describe('davet koduyla katılma', () => {
     await assertSucceeds(elderJoin(as('fatma'), 'fatma', 'K7M2QX'));
     await assertSucceeds(as('fatma').doc('families/fam1').get());
     await assertSucceeds(as('fatma').doc('users/fatma').get());
+  });
+
+  test('eski yaşlı aynı aileye yeniden bağlanırken createdAt değişemez', async () => {
+    await seedFamily(env);
+    await seedInvite(env, 'K7M2QX');
+    const db = as('fatma');
+    await assertSucceeds(elderJoin(db, 'fatma', 'K7M2QX'));
+    await seedInvite(env, 'P4R8ST');
+    await assertFails(elderJoin(db, 'fatma', 'P4R8ST'));
+    const batch = db.batch();
+    batch.update(db.doc('inviteCodes/P4R8ST'), { usedBy: 'fatma', usedAt: serverTime() });
+    batch.update(db.doc('families/fam1'), { elderUid: 'fatma', joinedWithCode: 'P4R8ST' });
+    batch.update(db.doc('users/fatma'), { displayName: 'Fatma' });
+    await assertSucceeds(batch.commit());
+    await assertSucceeds(db.collection('families/fam1/healthRecords').get());
+  });
+
+  test('aile ilacı yaşlıya, alındı kaydı aileye canlı ulaşır', {timeout: 15000}, async () => {
+    await seedFamily(env);
+    await seedInvite(env, 'K7M2QX');
+    const elder = as('fatma'), family = as('ahmet');
+    await elderJoin(elder, 'fatma', 'K7M2QX');
+    function watch(db, path) {
+      return new Promise((resolve, reject) => {
+        const stop = db.doc('families/fam1/' + path).onSnapshot(snap => {
+          if (snap.exists && !snap.metadata.fromCache) {
+            stop();
+            resolve(snap.data());
+          }
+        }, reject);
+      });
+    }
+    const med = watch(elder, 'medications/m1');
+    const time = watch(elder, 'schedules/s1');
+    const batch = family.batch();
+    batch.set(family.doc('families/fam1/medications/m1'), medication({ createdBy: 'ahmet' }));
+    batch.set(family.doc('families/fam1/schedules/s1'), schedule());
+    await assertSucceeds(batch.commit());
+    assert.equal((await med).customName, 'Tansiyon');
+    assert.equal((await time).time, '08:30');
+    const path = 'intakeLogs/s1_2026-11-13';
+    const log = watch(family, path);
+    await assertSucceeds(elder.doc('families/fam1/' + path).set(intakeLog()));
+    assert.equal((await log).status, 'taken');
   });
 
   test('yaşlı bağlanmadan önce aileyi okuyamaz (adını koddan öğrenir)', async () => {

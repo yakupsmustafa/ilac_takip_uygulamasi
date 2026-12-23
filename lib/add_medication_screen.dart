@@ -1,13 +1,33 @@
-import 'dart:convert';
+import 'data/repositories/medication_photo_repository.dart';
+
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+
 import 'medication_model.dart';
+
+import 'package:firebase_auth/firebase_auth.dart';
+
+import 'medication_adapter.dart';
+import 'data/repositories/medications_repository.dart';
+import 'modules/joud/features/drug_match/drug_match_service.dart';
+import 'modules/joud/core/models/drug_match.dart';
+import 'ocr/ocr_client.dart';
+import 'ocr/brand_evidence.dart';
+import 'modules/joud/features/drug_match/drug_matcher.dart';
+import 'ocr/scan_review.dart';
 
 class AddMedicationScreen extends StatefulWidget {
   final Medication? existingMedication;
+  final String familyId;
 
-  const AddMedicationScreen({super.key, this.existingMedication});
+  const AddMedicationScreen({
+    super.key,
+    required this.familyId,
+    this.existingMedication,
+  });
 
   @override
   State<AddMedicationScreen> createState() => _AddMedicationScreenState();
@@ -27,7 +47,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
     'Tok Karnına',
     'Aç Karnına',
     'Yemekle Birlikte',
-    'Uyumadan Önce'
+    'Uyumadan Önce',
   ];
 
   int _selectedHour = 8;
@@ -38,6 +58,9 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
   final List<String> _selectedTimes = [];
   Uint8List? _imageBytes;
   final ImagePicker _picker = ImagePicker();
+  bool _scanning = false;
+  bool _saving = false;
+  bool _photoChanged = false;
 
   bool get isEditing => widget.existingMedication != null;
 
@@ -46,13 +69,15 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
     super.initState();
     final med = widget.existingMedication;
     _customNameController = TextEditingController(text: med?.customName ?? '');
-    _officialNameController =
-        TextEditingController(text: med?.officialName ?? '');
+    _officialNameController = TextEditingController(
+      text: med?.officialName ?? '',
+    );
     _usageNoteController = TextEditingController(text: med?.usageNote ?? '');
 
     _hourController = FixedExtentScrollController(initialItem: _selectedHour);
-    _minuteController =
-        FixedExtentScrollController(initialItem: _selectedMinute);
+    _minuteController = FixedExtentScrollController(
+      initialItem: _selectedMinute,
+    );
 
     if (med != null) {
       _selectedExpiryDate = med.expiryDate;
@@ -72,23 +97,110 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
   }
 
   Future<void> _pickPhoto(ImageSource source) async {
-    final XFile? photo = await _picker.pickImage(
-      source: source,
-      maxWidth: 600,
-      imageQuality: 70,
-    );
-
-    if (photo != null) {
+    try {
+      // Web seçicisi boyut değişmese de JPEG'i tekrar sıkıştırıyor.
+      final photo = kIsWeb
+          ? await _picker.pickImage(source: source)
+          : await _picker.pickImage(
+              source: source,
+              maxWidth: 1600,
+              maxHeight: 1600,
+              imageQuality: 92,
+            );
+      if (photo == null) return;
+      if (await photo.length() > OcrClient.maxBytes) {
+        _message('En fazla 5 MB boyutunda bir fotoğraf seçin.');
+        return;
+      }
       final bytes = await photo.readAsBytes();
+      if (mounted) {
+        setState(() {
+          _imageBytes = bytes;
+          _photoChanged = true;
+        });
+      }
+    } catch (_) {
+      _message(
+        'Fotoğraf açılamadı. İzinleri kontrol edin veya elle devam edin.',
+      );
+    }
+  }
+
+  void _message(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  Future<void> _scanPhoto() async {
+    final bytes = _imageBytes;
+    if (bytes == null || _scanning) return;
+    setState(() => _scanning = true);
+    try {
+      final result = await OcrClient.scan(bytes);
+      var names = <String>[];
+      var catalogError = false;
+      if (result.text.isNotEmpty) {
+        try {
+          final matcher = await DrugMatchService.create();
+          final matches = await matcher.matchDrug(
+            brandEvidence(result.text),
+            barcode: DrugMatcher.extractBarcode(result.text),
+          );
+          names = matches
+              .where(
+                (m) =>
+                    !m.drug.suspended &&
+                    m.isConfident &&
+                    showBrandScore(m.score, matches.first.score),
+              )
+              // Metinden marka bulmak tek başına dozu veya adedi kanıtlamaz.
+              .map(
+                (m) => m.source == MatchSource.barcode
+                    ? m.drug.name
+                    : m.drug.brand,
+              )
+              .toSet()
+              .toList();
+        } catch (_) {
+          catalogError = true;
+        }
+      }
+      if (!mounted ||
+          bytes != _imageBytes ||
+          _currentStep != 0 ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      final selection = await showDialog<ScanSelection>(
+        context: context,
+        builder: (_) => ScanReview(
+          result: result,
+          names: names,
+          catalogError: catalogError,
+        ),
+      );
+      if (!mounted || selection == null || bytes != _imageBytes) return;
       setState(() {
-        _imageBytes = bytes;
+        if (selection.name != null) {
+          _officialNameController.text = selection.name!;
+        }
+        if (selection.expiry != null) _selectedExpiryDate = selection.expiry!;
+        _currentStep = 1;
       });
+    } catch (_) {
+      _message(
+        'Tarama tamamlanamadı. JPEG veya PNG fotoğrafla tekrar deneyin ya da elle devam edin.',
+      );
+    } finally {
+      if (mounted) setState(() => _scanning = false);
     }
   }
 
   Future<void> _pickExpiryDate() async {
-    int selectedMonth = 12;
-    int selectedYear = 2027;
+    final today = DateTime.now();
+    int selectedMonth = today.month;
+    int selectedYear = today.year;
 
     final parts = _selectedExpiryDate.split('/');
     if (parts.length == 2) {
@@ -117,6 +229,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
+              scrollable: true,
               title: const Text(
                 'Son Kullanma Tarihi Seçin',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
@@ -125,11 +238,13 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   DropdownButtonFormField<int>(
-                    value: selectedMonth,
+                    isExpanded: true,
+                    initialValue: selectedMonth,
                     decoration: InputDecoration(
                       labelText: 'Ay',
                       border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     items: List.generate(12, (index) {
                       return DropdownMenuItem(
@@ -145,14 +260,16 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<int>(
-                    value: selectedYear,
+                    isExpanded: true,
+                    initialValue: selectedYear,
                     decoration: InputDecoration(
                       labelText: 'Yıl',
                       border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
-                    items: List.generate(10, (index) {
-                      final year = 2026 + index;
+                    items: List.generate(100, (index) {
+                      final year = 2000 + index;
                       return DropdownMenuItem(
                         value: year,
                         child: Text('$year'),
@@ -167,6 +284,14 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                 ],
               ),
               actions: [
+                if (_selectedExpiryDate.isNotEmpty)
+                  TextButton(
+                    onPressed: () {
+                      setState(() => _selectedExpiryDate = '');
+                      Navigator.pop(context);
+                    },
+                    child: const Text('TARİHİ KALDIR'),
+                  ),
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('İPTAL'),
@@ -228,6 +353,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
   }
 
   Future<void> _saveMedication() async {
+    if (_saving) return;
     if (_customNameController.text.trim().isEmpty ||
         _officialNameController.text.trim().isEmpty) {
       setState(() => _currentStep = 1);
@@ -244,18 +370,15 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Lütfen "Hatırlatıcı Ekle" butonuna basarak en az bir saat ekleyin!'),
+            'Lütfen "Hatırlatıcı Ekle" butonuna basarak en az bir saat ekleyin!',
+          ),
           backgroundColor: Colors.redAccent,
         ),
       );
       return;
     }
 
-    final String medId = isEditing
-        ? widget.existingMedication!.id
-        : 'med_${DateTime.now().millisecondsSinceEpoch}';
-    final String? base64Image =
-        _imageBytes != null ? base64Encode(_imageBytes!) : null;
+    final String medId = isEditing ? widget.existingMedication!.id : '';
     final String usageNoteText = _usageNoteController.text.trim().isEmpty
         ? 'Kullanım notu belirtilmedi'
         : _usageNoteController.text.trim();
@@ -270,34 +393,60 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
       usageNote: usageNoteText,
       times: List.from(_selectedTimes),
       expiryDate: expiryText,
-      imageBase64: base64Image,
-      isTakenToday: isEditing ? widget.existingMedication!.isTakenToday : false,
-      history: isEditing
-          ? widget.existingMedication!.history
-          : [
-              UsageLog(
-                id: 'log_${DateTime.now().millisecondsSinceEpoch}',
-                medicationId: medId,
-                medicationName: _customNameController.text.trim(),
-                scheduledTime: _selectedTimes.first,
-                actionTime: 'Bugün · İlk Doz Bekleniyor',
-                isTaken: false,
-                timestamp: DateTime.now().millisecondsSinceEpoch,
-              ),
-            ],
     );
 
-    await MedicationRepository.instance.addOrUpdateMedication(
-      medication,
-      isEdit: isEditing,
-    );
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null || widget.familyId.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Oturum veya aile bilgisi bulunamadı!'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      final bytes = _imageBytes;
+      final photo = !_photoChanged || bytes == null
+          ? null
+          : await MedicationPhotoRepository.preparePhoto(bytes);
+      if (!mounted) return;
+      await MedicationsRepository().saveWithTimes(
+        widget.familyId,
+        MedicationAdapter.toFirebase(medication),
+        medication.times,
+        uid: user.uid,
+        photo: photo,
+        removePhoto: _photoChanged && bytes == null,
+        familyFormOnly: true,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('İlaç kaydedilemedi: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isEditing
-              ? '${medication.customName} güncellendi!'
-              : '${medication.customName} başarıyla kaydedildi!'),
+          content: Text(
+            isEditing
+                ? '${medication.customName} güncellendi!'
+                : '${medication.customName} başarıyla kaydedildi!',
+          ),
           backgroundColor: kPrimaryColor,
         ),
       );
@@ -331,8 +480,11 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
               ),
             ),
           ),
-          _buildBottomNavigationBar(),
         ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: _buildBottomNavigationBar(),
       ),
     );
   }
@@ -365,8 +517,10 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                     setState(() => _currentStep = index);
                   },
                   child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 6,
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -374,8 +528,8 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                           index == 0
                               ? Icons.camera_alt_rounded
                               : index == 1
-                                  ? Icons.description_rounded
-                                  : Icons.access_time_filled_rounded,
+                              ? Icons.description_rounded
+                              : Icons.access_time_filled_rounded,
                           size: 15,
                           color: isActive ? kPrimaryColor : Colors.white,
                         ),
@@ -417,7 +571,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
     }
   }
 
-  // ADIM 1: FOTOĞRAF EKLEME 
+  // ADIM 1: FOTOĞRAF EKLEME
   Widget _buildStep1Photo() {
     return Container(
       key: const ValueKey('step_0'),
@@ -446,7 +600,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'İlaç kutusunun net bir şekilde fotoğrafını çekin veya galeriden seçin.',
+            'Tek bir kutunun net fotoğrafını çekin veya seçin. Kaydederseniz fotoğraf aile kartında görünür. Kişisel bilgi içeren etiketleri kadraja almayın.',
             style: TextStyle(fontSize: 13, color: Colors.black54),
           ),
           const SizedBox(height: 18),
@@ -468,9 +622,14 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                   child: CircleAvatar(
                     backgroundColor: Colors.black54,
                     child: IconButton(
-                      icon: const Icon(Icons.delete_outline,
-                          color: Colors.white),
-                      onPressed: () => setState(() => _imageBytes = null),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: Colors.white,
+                      ),
+                      onPressed: () => setState(() {
+                        _imageBytes = null;
+                        _photoChanged = true;
+                      }),
                     ),
                   ),
                 ),
@@ -491,8 +650,11 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
               child: const Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.add_a_photo_rounded,
-                      size: 56, color: kPrimaryColor),
+                  Icon(
+                    Icons.add_a_photo_rounded,
+                    size: 56,
+                    color: kPrimaryColor,
+                  ),
                   SizedBox(height: 12),
                   Text(
                     'Henüz fotoğraf seçilmedi',
@@ -519,7 +681,8 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
@@ -534,18 +697,32 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                     side: const BorderSide(color: kPrimaryColor),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
             ],
           ),
+          if (_imageBytes != null) ...[
+            const SizedBox(height: 12),
+            if (OcrClient.base.isEmpty)
+              const Text(
+                'Tarama servisi ayarlanmamış. Bilgileri elle girebilirsiniz.',
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: _scanning ? null : _scanPhoto,
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: Text(_scanning ? 'Kutu okunuyor…' : 'Kutuyu tara'),
+              ),
+          ],
         ],
       ),
     );
   }
 
-  // ADIM 2: 
+  // ADIM 2:
   Widget _buildStep2Info() {
     return Container(
       key: const ValueKey('step_1'),
@@ -584,10 +761,13 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
             decoration: InputDecoration(
               labelText: 'İlaca Verilen Özel Ad',
               hintText: 'Örn: Ağrı Kesici',
-              prefixIcon:
-                  const Icon(Icons.bookmark_rounded, color: kPrimaryColor),
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              prefixIcon: const Icon(
+                Icons.bookmark_rounded,
+                color: kPrimaryColor,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -597,10 +777,13 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
             decoration: InputDecoration(
               labelText: 'Kutu Üzerindeki Resmi Adı',
               hintText: 'Örn: Parol 500 mg',
-              prefixIcon:
-                  const Icon(Icons.medication_rounded, color: kPrimaryColor),
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              prefixIcon: const Icon(
+                Icons.medication_rounded,
+                color: kPrimaryColor,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -610,11 +793,14 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
             child: InputDecorator(
               decoration: InputDecoration(
                 labelText: 'Son Kullanma Tarihi',
-                prefixIcon: const Icon(Icons.event_available_rounded,
-                    color: kPrimaryColor),
+                prefixIcon: const Icon(
+                  Icons.event_available_rounded,
+                  color: kPrimaryColor,
+                ),
                 suffixIcon: const Icon(Icons.arrow_drop_down_rounded),
-                border:
-                    OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               child: Text(
                 _selectedExpiryDate.isEmpty
@@ -633,7 +819,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          
+
           TextField(
             controller: _usageNoteController,
             minLines: 2,
@@ -642,7 +828,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
             decoration: InputDecoration(
               labelText: 'Kullanım Şekli veya Özel Not',
               alignLabelWithHint: true,
-             
+
               prefixIcon: const Padding(
                 padding: EdgeInsets.only(bottom: 24),
                 child: Icon(Icons.edit_note_rounded, color: kPrimaryColor),
@@ -656,17 +842,19 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                       },
                     )
                   : null,
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
           ),
           const SizedBox(height: 10),
           const Text(
             'Hızlı Seçim Kısayolları:',
             style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-                color: Colors.black54),
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
+              color: Colors.black54,
+            ),
           ),
           const SizedBox(height: 6),
           Wrap(
@@ -680,8 +868,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                 selectedColor: kPrimaryColor.withValues(alpha: 0.15),
                 labelStyle: TextStyle(
                   color: isSelected ? kPrimaryColor : Colors.black87,
-                  fontWeight:
-                      isSelected ? FontWeight.bold : FontWeight.normal,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                 ),
                 onSelected: (_) {
                   setState(() {
@@ -742,8 +929,10 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
             child: Column(
               children: [
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(vertical: 8, horizontal: 28),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 28,
+                  ),
                   decoration: BoxDecoration(
                     color: kPrimaryColor.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(14),
@@ -819,7 +1008,9 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                       child: Text(
                         ':',
                         style: TextStyle(
-                            fontSize: 28, fontWeight: FontWeight.bold),
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                     Expanded(
@@ -882,8 +1073,10 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                     icon: const Icon(Icons.notifications_active_outlined),
                     label: const Text(
                       'Hatırlatıcı Ekle',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: kPrimaryColor,
@@ -909,23 +1102,29 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
               spacing: 8.0,
               runSpacing: 8.0,
               children: _selectedTimes
-                  .map((time) => Chip(
-                        avatar: const Icon(Icons.notifications_outlined,
-                            size: 18, color: kPrimaryColor),
-                        label: Text(
-                          time,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: kPrimaryColor),
+                  .map(
+                    (time) => Chip(
+                      avatar: const Icon(
+                        Icons.notifications_outlined,
+                        size: 18,
+                        color: kPrimaryColor,
+                      ),
+                      label: Text(
+                        time,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: kPrimaryColor,
                         ),
-                        backgroundColor: kPrimaryColor.withValues(alpha: 0.12),
-                        deleteIcon: const Icon(Icons.close, size: 18),
-                        onDeleted: () {
-                          setState(() {
-                            _selectedTimes.remove(time);
-                          });
-                        },
-                      ))
+                      ),
+                      backgroundColor: kPrimaryColor.withValues(alpha: 0.12),
+                      deleteIcon: const Icon(Icons.close, size: 18),
+                      onDeleted: () {
+                        setState(() {
+                          _selectedTimes.remove(time);
+                        });
+                      },
+                    ),
+                  )
                   .toList(),
             ),
           ],
@@ -948,14 +1147,20 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(10),
                   child: _imageBytes != null
-                      ? Image.memory(_imageBytes!,
-                          width: 56, height: 56, fit: BoxFit.cover)
+                      ? Image.memory(
+                          _imageBytes!,
+                          width: 56,
+                          height: 56,
+                          fit: BoxFit.cover,
+                        )
                       : Container(
                           width: 56,
                           height: 56,
                           color: kPrimaryColor.withValues(alpha: 0.1),
-                          child: const Icon(Icons.medication_rounded,
-                              color: kPrimaryColor),
+                          child: const Icon(
+                            Icons.medication_rounded,
+                            color: kPrimaryColor,
+                          ),
                         ),
                 ),
                 const SizedBox(width: 12),
@@ -968,25 +1173,32 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                             ? 'Özel Ad Belirtilmedi'
                             : _customNameController.text,
                         style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 15),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         'Resmi Adı: ${_officialNameController.text.isEmpty ? "Belirtilmedi" : _officialNameController.text}',
                         style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.black87),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black87,
+                        ),
                       ),
                       Text(
                         'Kullanım / Not: ${_usageNoteController.text.isEmpty ? "Belirtilmedi" : _usageNoteController.text}',
                         style: const TextStyle(
-                            fontSize: 12, color: Colors.black54),
+                          fontSize: 12,
+                          color: Colors.black54,
+                        ),
                       ),
                       Text(
                         'SKT: ${_selectedExpiryDate.isEmpty ? "Belirtilmedi" : _selectedExpiryDate}',
                         style: const TextStyle(
-                            fontSize: 12, color: Colors.black54),
+                          fontSize: 12,
+                          color: Colors.black54,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -1029,18 +1241,20 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
         children: [
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: _previousStep,
+              onPressed: _saving ? null : _previousStep,
               icon: Icon(
-                  _currentStep == 0
-                      ? Icons.close_rounded
-                      : Icons.arrow_back_rounded,
-                  size: 18),
+                _currentStep == 0
+                    ? Icons.close_rounded
+                    : Icons.arrow_back_rounded,
+                size: 18,
+              ),
               label: Text(_currentStep == 0 ? 'İptal' : 'Önceki Adım'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.black87,
                 padding: const EdgeInsets.symmetric(vertical: 13),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
           ),
@@ -1048,25 +1262,29 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
           Expanded(
             flex: 2,
             child: ElevatedButton.icon(
-              onPressed: _nextStep,
+              onPressed: _saving || _scanning ? null : _nextStep,
               icon: Icon(
-                  _currentStep == 2
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.arrow_forward_rounded,
-                  size: 18),
+                _currentStep == 2
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.arrow_forward_rounded,
+                size: 18,
+              ),
               label: Text(
                 _currentStep == 2
                     ? (isEditing ? 'Değişiklikleri Kaydet' : 'İlacı Kaydet')
                     : 'Sonraki Aşamaya Geç',
-                style:
-                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
               ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: kPrimaryColor,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 13),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
           ),

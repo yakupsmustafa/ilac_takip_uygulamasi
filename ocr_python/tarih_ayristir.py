@@ -8,13 +8,16 @@ AYLAR = {"JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
 
 # SKT'yi işaret eden anahtar kelimeler (Türkçe, İngilizce, İtalyanca)
 ANAHTAR = re.compile(
-    r"\bS\.?\s?K\.?\s?T\.?|EXP(?:IRY)?(?:\.?\s?DATE)?|"
-    r"SON\s*KULLANMA(?:\s*TAR[İI]H[İI])?|USE\s*BY|BEST\s*BEFORE|SCAD(?:ENZA)?")
+    r"\b(?:S\.?\s?K\.?\s?T\.?|EXP(?:IRY)?(?:\.?\s?DATE)?|"
+    r"SON\s*KULLANMA(?:\s*TAR[İI]H[İI])?|USE\s*BY|BEST\s*BEFORE|SCAD(?:ENZA)?)(?![A-ZİĞÜŞÖÇ])")
 
 AY_ADLARI = "|".join(AYLAR)
 
 # (regex, ay/yıl çıkaran fonksiyon, sadece anahtar kelimenin yanında mı geçerli)
 DESENLER = [
+    # OCR, dikey SKT damgasındaki iki ayıracı da boşluk okuyabilir.
+    (re.compile(r"^\s*[:.-]?\s*(?:0?[1-9]|[12]\d|3[01])\s+(0?[1-9]|1[0-2])\s+(20\d{2})\b"),
+     lambda m: (int(m[2]), int(m[1])), True),
     # GG.AA.YYYY
     (re.compile(r"\b(\d{1,2})\s*[./\-]\s*(0?[1-9]|1[0-2])\s*[./\-]\s*(20\d{2})\b"),
      lambda m: (int(m[3]), int(m[2])), False),
@@ -38,17 +41,31 @@ def duzelt(metin):
 
 def tarih_bul(metin):
     m = duzelt(metin.upper())
-    pencereler = [(m[k.end():k.end() + 25], True) for k in ANAHTAR.finditer(m)]
-    pencereler.append((m, False))  # anahtar kelime yoksa tüm metne bak
-
-    for pencere, anahtar_var in pencereler:
-        for desen, cevir, sadece_anahtar in DESENLER:
-            if sadece_anahtar and not anahtar_var:
+    aylar = set()
+    for etiket in ANAHTAR.finditer(m):
+        # Etiketle tarih arasına parti veya üretim bilgisi giremez.
+        pencere = m[etiket.end():].lstrip(" \t\n\r.:-")
+        for desen, cevir, _ in DESENLER:
+            bulunan = desen.match(pencere)
+            if not bulunan:
                 continue
-            bulunan = desen.search(pencere)
-            if bulunan:
-                yil, ay = cevir(bulunan)
-                return f"{yil}-{ay:02d}", ("anahtar" if anahtar_var else "genel")
+            yil, ay = cevir(bulunan)
+            if len(bulunan.groups()) == 3 or desen is DESENLER[0][0]:
+                try:
+                    date(yil, ay, int(re.match(r"\d+", pencere)[0]))
+                except ValueError:
+                    return None, "belirsiz"
+            aylar.add((yil, ay))
+            break
+    if len(aylar) > 1:
+        return None, "belirsiz"
+    if aylar:
+        yil, ay = aylar.pop()
+        return f"{yil}-{ay:02d}", "anahtar"
+    for desen, cevir, sadece_anahtar in DESENLER:
+        if not sadece_anahtar and (bulunan := desen.search(m)):
+            yil, ay = cevir(bulunan)
+            return f"{yil}-{ay:02d}", "genel"
     return None, None
 
 def suresi_gecmis(yyyy_mm):

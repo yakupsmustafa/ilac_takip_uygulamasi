@@ -37,12 +37,64 @@ void main() {
     meds = MedicationsRepository(firestore: db);
     photos = MedicationPhotoRepository(firestore: db);
     medId = await meds.addMedication(
-        fam, const Medication(id: '', customName: 'Tansiyon'),
-        uid: 'ahmet');
+      fam,
+      const Medication(id: '', customName: 'Tansiyon'),
+      uid: 'ahmet',
+    );
   });
 
   Matcher throwsCode(String code) =>
       throwsA(isA<ServiceException>().having((e) => e.code, 'code', code));
+
+  test(
+    'aile formu fotoğrafı saatlerle kaydeder, düzenleme diğer alanları korur',
+    () async {
+      final photo = await MedicationPhotoRepository.preparePhoto(
+        _jpg(200, 120),
+      );
+      final id = await meds.saveWithTimes(
+        fam,
+        const Medication(
+          id: '',
+          customName: 'Demo',
+          dosage: 'Test',
+          colorTag: ColorTag.mavi,
+        ),
+        ['11:30'],
+        uid: 'u',
+        photo: photo,
+      );
+      expect(await photos.getPhotoBytes(fam, id), photo.bytes);
+      final edited = Medication(
+        id: id,
+        customName: 'Güncel',
+        expiryMonth: '2032-01',
+      );
+      await meds.saveWithTimes(
+        fam,
+        edited,
+        ['11:30', '19:00'],
+        uid: 'u',
+        familyFormOnly: true,
+      );
+      final current = (await meds.getMedication(fam, id))!;
+      expect(current.dosage, 'Test');
+      expect(current.colorTag, ColorTag.mavi);
+      expect(current.photoPath, isNotNull);
+      expect(current.expiryMonth, '2032-01');
+      expect(await meds.getSchedulesOf(fam, id), hasLength(2));
+      await meds.saveWithTimes(
+        fam,
+        edited,
+        ['11:30'],
+        uid: 'u',
+        removePhoto: true,
+        familyFormOnly: true,
+      );
+      expect(await photos.getPhotoBytes(fam, id), isNull);
+      expect((await meds.getMedication(fam, id))!.photoPath, isNull);
+    },
+  );
 
   group('Küçültme (preparePhoto)', () {
     test('büyük fotoğraf 800 piksele iner ve sınırın altında kalır', () async {
@@ -82,11 +134,15 @@ void main() {
 
     test('fotoğraf olmayan dosya ve boş dosya reddedilir', () async {
       expect(
-          () => MedicationPhotoRepository.preparePhoto(
-              Uint8List.fromList(List.filled(100, 7))),
-          throwsCode('photo-format'));
-      expect(() => MedicationPhotoRepository.preparePhoto(Uint8List(0)),
-          throwsCode('photo-empty'));
+        () => MedicationPhotoRepository.preparePhoto(
+          Uint8List.fromList(List.filled(100, 7)),
+        ),
+        throwsCode('photo-format'),
+      );
+      expect(
+        () => MedicationPhotoRepository.preparePhoto(Uint8List(0)),
+        throwsCode('photo-empty'),
+      );
     });
   });
 
@@ -100,8 +156,10 @@ void main() {
       final doc = await db.doc('families/$fam/medicationPhotos/$medId').get();
       expect(doc.data()!['sizeBytes'], photo.bytes.length);
       expect(doc.data()!['contentType'], 'image/jpeg');
-      expect((await meds.getMedication(fam, medId))!.photoPath,
-          'medicationPhotos/$medId');
+      expect(
+        (await meds.getMedication(fam, medId))!.photoPath,
+        'medicationPhotos/$medId',
+      );
     });
 
     test('yeni fotoğraf eskisinin yerine geçer', () async {
@@ -109,7 +167,9 @@ void main() {
       await photos.savePhoto(fam, medId, _jpg(300, 300), uid: 'u');
       expect((await photos.getPhoto(fam, medId))!.width, 300);
       expect(
-          (await db.collection('families/$fam/medicationPhotos').get()).size, 1);
+        (await db.collection('families/$fam/medicationPhotos').get()).size,
+        1,
+      );
     });
 
     test('silme: fotoğraf gider, photoPath boşalır', () async {
@@ -140,19 +200,30 @@ void main() {
 
   group('MedicationPhoto modeli', () {
     test('biçim tanıma', () {
-      expect(MedicationPhoto.detectContentType(_jpg(10, 10)), MedicationPhoto.jpeg);
       expect(
-          MedicationPhoto.detectContentType(img.encodePng(_pattern(10, 10))),
-          MedicationPhoto.png);
-      expect(MedicationPhoto.detectContentType(Uint8List.fromList([1, 2, 3])),
-          isNull);
+        MedicationPhoto.detectContentType(_jpg(10, 10)),
+        MedicationPhoto.jpeg,
+      );
+      expect(
+        MedicationPhoto.detectContentType(img.encodePng(_pattern(10, 10))),
+        MedicationPhoto.png,
+      );
+      expect(
+        MedicationPhoto.detectContentType(Uint8List.fromList([1, 2, 3])),
+        isNull,
+      );
     });
 
     test('sınır ve biçim kontrolü', () {
       MedicationPhoto make(Uint8List b, [String type = MedicationPhoto.jpeg]) =>
           MedicationPhoto(
-              medicationId: 'm1', bytes: b, contentType: type, updatedBy: 'u');
-      final ok = Uint8List(MedicationPhoto.maxBytes)..setAll(0, [0xFF, 0xD8, 0xFF]);
+            medicationId: 'm1',
+            bytes: b,
+            contentType: type,
+            updatedBy: 'u',
+          );
+      final ok = Uint8List(MedicationPhoto.maxBytes)
+        ..setAll(0, [0xFF, 0xD8, 0xFF]);
       expect(make(ok).toMap()['sizeBytes'], MedicationPhoto.maxBytes);
       final big = Uint8List(MedicationPhoto.maxBytes + 1)
         ..setAll(0, [0xFF, 0xD8, 0xFF]);

@@ -42,12 +42,12 @@ class DaySummary {
   });
 
   factory DaySummary.of(List<DoseItem> doses) => DaySummary(
-        total: doses.length,
-        taken: doses.where((d) => d.status == DoseStatus.taken).length,
-        skipped: doses.where((d) => d.status == DoseStatus.skipped).length,
-        missed: doses.where((d) => d.status == DoseStatus.missed).length,
-        pending: doses.where((d) => d.status == DoseStatus.pending).length,
-      );
+    total: doses.length,
+    taken: doses.where((d) => d.status == DoseStatus.taken).length,
+    skipped: doses.where((d) => d.status == DoseStatus.skipped).length,
+    missed: doses.where((d) => d.status == DoseStatus.missed).length,
+    pending: doses.where((d) => d.status == DoseStatus.pending).length,
+  );
 
   final int total;
   final int taken;
@@ -70,8 +70,8 @@ enum MarkResult {
 /// Alım kayıtları ve "bugünün dozları" (DATA_MODEL.md 3.5).
 class IntakeRepository {
   IntakeRepository({FirebaseFirestore? firestore, DateTime Function()? clock})
-      : _paths = FamilyPaths(firestore ?? FirebaseFirestore.instance),
-        _now = clock ?? DateTime.now;
+    : _paths = FamilyPaths(firestore ?? FirebaseFirestore.instance),
+      _now = clock ?? DateTime.now;
 
   final FamilyPaths _paths;
   final DateTime Function() _now;
@@ -96,14 +96,15 @@ class IntakeRepository {
     required DateTime day,
     required String uid,
     required IntakeSource source,
-  }) =>
-      _mark(familyId,
-          medication: medication,
-          schedule: schedule,
-          day: day,
-          uid: uid,
-          source: source,
-          status: IntakeStatus.taken);
+  }) => _mark(
+    familyId,
+    medication: medication,
+    schedule: schedule,
+    day: day,
+    uid: uid,
+    source: source,
+    status: IntakeStatus.taken,
+  );
 
   /// Dozu bilerek "atlandı" olarak işaretler.
   Future<MarkResult> markSkipped(
@@ -113,19 +114,23 @@ class IntakeRepository {
     required DateTime day,
     required String uid,
     required IntakeSource source,
-  }) =>
-      _mark(familyId,
-          medication: medication,
-          schedule: schedule,
-          day: day,
-          uid: uid,
-          source: source,
-          status: IntakeStatus.skipped);
+  }) => _mark(
+    familyId,
+    medication: medication,
+    schedule: schedule,
+    day: day,
+    uid: uid,
+    source: source,
+    status: IntakeStatus.skipped,
+  );
 
   /// Yanlışlıkla yapılan işaretlemeyi geri alır (kaydı siler).
   /// Yaşlı yalnızca kendi işaretlemesini, aile üyesi her kaydı geri alabilir.
-  Future<void> undo(String familyId,
-      {required MedicationSchedule schedule, required DateTime day}) async {
+  Future<void> undo(
+    String familyId, {
+    required MedicationSchedule schedule,
+    required DateTime day,
+  }) async {
     try {
       final id = IntakeLog.docIdFor(schedule.id, Formats.dayKey(day));
       await _paths.intakeLogs(familyId).doc(id).delete();
@@ -199,11 +204,16 @@ class IntakeRepository {
         .intakeLogs(familyId)
         .where('scheduledDate', isGreaterThanOrEqualTo: from)
         .snapshots()
-        .map((q) => q.docs.map((d) => IntakeLog.fromMap(d.data())).toList()
-          ..sort((a, b) {
-            final byDay = b.scheduledDate.compareTo(a.scheduledDate);
-            return byDay != 0 ? byDay : b.scheduledTime.compareTo(a.scheduledTime);
-          }));
+        .map(
+          (q) =>
+              q.docs.map((d) => IntakeLog.fromMap(d.data())).toList()
+                ..sort((a, b) {
+                  final byDay = b.scheduledDate.compareTo(a.scheduledDate);
+                  return byDay != 0
+                      ? byDay
+                      : b.scheduledTime.compareTo(a.scheduledTime);
+                }),
+        );
   }
 
   /// Bir günün bütün dozlarını (ilaç + saat + kayıt + durum) canlı verir.
@@ -212,13 +222,44 @@ class IntakeRepository {
   /// "Alınmadı" durumu saat geçtikçe değiştiği için ekran ayrıca dakikada
   /// bir yenilenebilir (bkz. [buildDoses]).
   Stream<List<DoseItem>> watchDosesForDay(String familyId, DateTime day) {
-    final meds = _paths.medications(familyId).snapshots().map((q) =>
-        q.docs.map((d) => Medication.fromMap(d.id, d.data())).toList());
-    final schedules = _paths.schedules(familyId).snapshots().map((q) =>
-        q.docs.map((d) => MedicationSchedule.fromMap(d.id, d.data())).toList());
+    final meds = _paths
+        .medications(familyId)
+        .snapshots()
+        .map(
+          (q) => q.docs.map((d) => Medication.fromMap(d.id, d.data())).toList(),
+        );
+    final schedules = _paths
+        .schedules(familyId)
+        .snapshots()
+        .map(
+          (q) => q.docs
+              .map((d) => MedicationSchedule.fromMap(d.id, d.data()))
+              .toList(),
+        );
     final logs = watchLogsForDay(familyId, day);
-    return _combine3(meds, schedules, logs,
-        (m, s, l) => buildDoses(medications: m, schedules: s, logs: l, day: day, now: _now()));
+    return _combine3(
+      meds,
+      schedules,
+      logs,
+      (m, s, l) => buildDoses(
+        medications: m,
+        schedules: s,
+        logs: l,
+        day: day,
+        now: _now(),
+      ),
+      nextRefresh: (doses) {
+        for (final item in doses) {
+          if (item.status == DoseStatus.pending) {
+            return item.scheduledAt
+                .add(IntakeLog.missedAfter)
+                .add(const Duration(seconds: 1))
+                .difference(_now());
+          }
+        }
+        return null;
+      },
+    );
   }
 
   /// Dozları hesaplayan saf fonksiyon (test edilebilir, ekranlar da
@@ -241,13 +282,15 @@ class IntakeRepository {
       if (med == null || !med.active || !s.isDueOn(day)) continue;
       final at = s.scheduledAt(day);
       final log = logBySchedule[s.id];
-      items.add(DoseItem(
-        medication: med,
-        schedule: s,
-        scheduledAt: at,
-        log: log,
-        status: IntakeLog.statusFor(log: log, scheduledAt: at, now: now),
-      ));
+      items.add(
+        DoseItem(
+          medication: med,
+          schedule: s,
+          scheduledAt: at,
+          log: log,
+          status: IntakeLog.statusFor(log: log, scheduledAt: at, now: now),
+        ),
+      );
     }
     items.sort((a, b) {
       final byTime = a.scheduledAt.compareTo(b.scheduledAt);
@@ -262,8 +305,14 @@ class IntakeRepository {
 /// Üç akışın en son değerlerini birleştirir (hepsi en az bir kez değer
 /// verdikten sonra).
 Stream<R> _combine3<A, B, C, R>(
-    Stream<A> a, Stream<B> b, Stream<C> c, R Function(A, B, C) combine) {
+  Stream<A> a,
+  Stream<B> b,
+  Stream<C> c,
+  R Function(A, B, C) combine, {
+  required Duration? Function(R) nextRefresh,
+}) {
   late StreamController<R> controller;
+  Timer? refresh;
   final subs = <StreamSubscription<Object?>>[];
   A? va;
   B? vb;
@@ -271,29 +320,41 @@ Stream<R> _combine3<A, B, C, R>(
   var ha = false, hb = false, hc = false;
 
   void emit() {
-    if (ha && hb && hc) controller.add(combine(va as A, vb as B, vc as C));
+    if (!ha || !hb || !hc || !controller.hasListener) return;
+    refresh?.cancel();
+    final value = combine(va as A, vb as B, vc as C);
+    controller.add(value);
+    final delay = nextRefresh(value);
+    if (delay != null) refresh = Timer(delay, emit);
   }
 
   controller = StreamController<R>(
     onListen: () {
       subs
-        ..add(a.listen((v) {
-          va = v;
-          ha = true;
-          emit();
-        }, onError: controller.addError))
-        ..add(b.listen((v) {
-          vb = v;
-          hb = true;
-          emit();
-        }, onError: controller.addError))
-        ..add(c.listen((v) {
-          vc = v;
-          hc = true;
-          emit();
-        }, onError: controller.addError));
+        ..add(
+          a.listen((v) {
+            va = v;
+            ha = true;
+            emit();
+          }, onError: controller.addError),
+        )
+        ..add(
+          b.listen((v) {
+            vb = v;
+            hb = true;
+            emit();
+          }, onError: controller.addError),
+        )
+        ..add(
+          c.listen((v) {
+            vc = v;
+            hc = true;
+            emit();
+          }, onError: controller.addError),
+        );
     },
     onCancel: () async {
+      refresh?.cancel();
       for (final s in subs) {
         await s.cancel();
       }
