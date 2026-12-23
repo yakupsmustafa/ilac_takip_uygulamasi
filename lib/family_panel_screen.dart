@@ -1,15 +1,268 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:intl/intl.dart';
+
+import 'data/repositories/medication_photo_repository.dart';
+
+import 'package:material_ui/material_ui.dart';
+
 import 'add_medication_screen.dart';
 import 'medication_model.dart';
+import 'medication_adapter.dart';
+import 'data/repositories/intake_repository.dart';
+import 'data/repositories/medications_repository.dart';
+
+import 'package:firebase_auth/firebase_auth.dart';
+
+import 'data/models/enums.dart';
 
 class FamilyPanelScreen extends StatefulWidget {
-  const FamilyPanelScreen({super.key});
+  const FamilyPanelScreen({super.key, required this.familyId});
 
+  final String familyId;
   @override
   State<FamilyPanelScreen> createState() => _FamilyPanelScreenState();
 }
 
 class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
+  late Stream<List<Medication>> _medications;
+  late StreamSubscription<List<UsageLog>> _historySub;
+  List<UsageLog>? _history;
+  bool _historyError = false;
+  final _photos = <String, ({DateTime? updated, String bytes})>{};
+  Timer? _midnight;
+  List<DoseItem> _dailyDoses = const [];
+
+  @override
+  void initState() {
+    super.initState();
+
+    _listenToday();
+  }
+
+  void _listenToday() {
+    _medications = _watchFamilyMedications();
+    _historySub = IntakeRepository()
+        .watchHistory(widget.familyId)
+        .map(
+          (logs) => logs.map((log) {
+            final time = log.takenAt?.toLocal();
+            return UsageLog(
+              id: log.docId,
+              medicationId: log.medicationId,
+              medicationName: log.medicationName,
+              scheduledTime: '${log.scheduledDate} ${log.scheduledTime}',
+              actionTime: time == null
+                  ? 'Kaydediliyor'
+                  : DateFormat('dd.MM.yyyy HH:mm').format(time),
+              isTaken: log.status == IntakeStatus.taken,
+              timestamp: time?.millisecondsSinceEpoch ?? 0,
+            );
+          }).toList(),
+        )
+        .listen(
+          (logs) {
+            if (mounted) {
+              setState(() {
+                _history = logs;
+                _historyError = false;
+              });
+            }
+          },
+          onError: (Object _) {
+            if (mounted) setState(() => _historyError = true);
+          },
+        );
+    final now = DateTime.now();
+    _midnight = Timer(
+      DateTime(now.year, now.month, now.day + 1).difference(now),
+      () {
+        _historySub.cancel();
+        setState(_listenToday);
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _midnight?.cancel();
+    _historySub.cancel();
+    super.dispose();
+  }
+
+  Future<void> _showDoseSelection(BuildContext context, Medication med) async {
+    final medicationDoses = _dailyDoses
+        .where((dose) => dose.medication.id == med.id)
+        .toList();
+
+    if (!context.mounted) return;
+
+    if (medicationDoses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Bugün için planlanmış ilaç saati bulunamadı.'),
+        ),
+      );
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: Text(
+                  med.customName,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text('İşaretlemek istediğiniz dozu seçin'),
+              ),
+              ...medicationDoses.map((dose) {
+                return ListTile(
+                  leading: const Icon(Icons.access_time),
+                  title: Text(dose.schedule.time),
+                  enabled:
+                      dose.status == DoseStatus.taken ||
+                      (dose.status != DoseStatus.skipped &&
+                          !dose.medication.isExpired()),
+                  subtitle: Text(
+                    dose.status == DoseStatus.taken
+                        ? 'Alındı · Kaydı geri al'
+                        : dose.medication.isExpired()
+                        ? 'Son kullanma tarihi geçmiş'
+                        : dose.status == DoseStatus.missed
+                        ? 'Gecikti'
+                        : dose.status.label,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    final user = FirebaseAuth.instance.currentUser;
+
+                    if (user == null) {
+                      ScaffoldMessenger.of(sheetContext).showSnackBar(
+                        const SnackBar(content: Text('Oturum bulunamadı.')),
+                      );
+                      return;
+                    }
+
+                    try {
+                      if (dose.status == DoseStatus.taken) {
+                        await IntakeRepository().undo(
+                          widget.familyId,
+                          schedule: dose.schedule,
+                          day: dose.scheduledAt,
+                        );
+                      } else {
+                        await IntakeRepository().markTaken(
+                          widget.familyId,
+                          medication: dose.medication,
+                          schedule: dose.schedule,
+                          day: dose.scheduledAt,
+                          uid: user.uid,
+                          source: IntakeSource.family,
+                        );
+                      }
+
+                      if (!sheetContext.mounted) return;
+
+                      Navigator.pop(sheetContext);
+
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('İlaç durumu başarıyla güncellendi.'),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!sheetContext.mounted) return;
+
+                      ScaffoldMessenger.of(sheetContext).showSnackBar(
+                        SnackBar(
+                          content: Text('İşlem başarısız: $e'),
+                          backgroundColor: Colors.redAccent,
+                        ),
+                      );
+                    }
+                  },
+                );
+              }),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Stream<List<Medication>> _watchFamilyMedications() {
+    if (widget.familyId.isEmpty) {
+      return Stream.error(StateError('Aile kimliği bulunamadı.'));
+    }
+
+    return IntakeRepository()
+        .watchDosesForDay(widget.familyId, DateTime.now())
+        .asyncMap((doses) async {
+          final medications = <String, Medication>{};
+          _photos.removeWhere(
+            (id, _) => !doses.any(
+              (d) => d.medication.id == id && d.medication.photoPath != null,
+            ),
+          );
+
+          for (final dose in doses) {
+            final id = dose.medication.id;
+
+            if (!medications.containsKey(id)) {
+              if (dose.medication.photoPath != null &&
+                  (!_photos.containsKey(id) ||
+                      _photos[id]!.updated != dose.medication.updatedAt)) {
+                _photos.remove(id);
+                try {
+                  final bytes = await MedicationPhotoRepository().getPhotoBytes(
+                    widget.familyId,
+                    id,
+                  );
+                  if (bytes != null) {
+                    _photos[id] = (
+                      updated: dose.medication.updatedAt,
+                      bytes: base64Encode(bytes),
+                    );
+                  }
+                } catch (_) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Kutu fotoğrafı yüklenemedi.'),
+                      ),
+                    );
+                  }
+                }
+              }
+              medications[id] = MedicationAdapter.toYaman(
+                dose.medication,
+                times: [],
+              );
+            }
+
+            final current = medications[id]!;
+
+            medications[id] = MedicationAdapter.toYaman(
+              dose.medication,
+              times: [...current.times, dose.schedule.time],
+              imageBase64: _photos[id]?.bytes,
+              isTakenToday: current.times.isEmpty
+                  ? dose.status == DoseStatus.taken
+                  : current.isTakenToday && dose.status == DoseStatus.taken,
+            );
+          }
+
+          _dailyDoses = doses;
+          return medications.values.toList();
+        });
+  }
+
   static const Color kPrimaryColor = Color(0xFF2C5E58);
   static const Color kBackgroundColor = Color(0xFFF4F6F8);
 
@@ -68,7 +321,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
           ),
         ),
         body: StreamBuilder<List<Medication>>(
-          stream: MedicationRepository.instance.getMedicationsStream(),
+          stream: _medications,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting &&
                 !snapshot.hasData) {
@@ -76,26 +329,26 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
             }
             if (snapshot.hasError) {
               return const Center(
-                  child: Text('Veriler yüklenirken bir hata oluştu.'));
+                child: Text('Veriler yüklenirken bir hata oluştu.'),
+              );
             }
 
             final medications = snapshot.data ?? [];
-            final takenCount = medications.where((m) => m.isTakenToday).length;
-
-            final List<UsageLog> allHistoryLogs = [];
-            for (final med in medications) {
-              allHistoryLogs.addAll(med.history);
-            }
-            allHistoryLogs.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+            final summary = DaySummary.of(_dailyDoses);
 
             return Column(
               children: [
-                _buildSummaryBanner(medications.length, takenCount),
+                _buildSummaryBanner(medications.length, summary),
                 Expanded(
                   child: TabBarView(
                     children: [
                       _buildMedicationCardsTab(context, medications),
-                      _buildUsageHistoryTab(allHistoryLogs),
+                      if (_historyError)
+                        const Center(child: Text('Geçmiş yüklenemedi.'))
+                      else if (_history == null)
+                        const Center(child: CircularProgressIndicator())
+                      else
+                        _buildUsageHistoryTab(_history!),
                     ],
                   ),
                 ),
@@ -103,20 +356,28 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
             );
           },
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                  builder: (context) => const AddMedicationScreen()),
-            );
-          },
-          backgroundColor: kPrimaryColor,
-          foregroundColor: Colors.white,
-          icon: const Icon(Icons.add_rounded),
-          label: const Text(
-            'Yeni İlaç Ekle',
-            style: TextStyle(fontWeight: FontWeight.bold),
+        bottomNavigationBar: SafeArea(
+          minimum: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: FilledButton.icon(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) =>
+                      AddMedicationScreen(familyId: widget.familyId),
+                ),
+              );
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: kPrimaryColor,
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(48),
+            ),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text(
+              'Yeni İlaç Ekle',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ),
       ),
@@ -124,10 +385,12 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
   }
 
   // Kompakt Üst Özet Paneli (Sayfanın yarısını kaplamaz, yazılar taşmaz)
-  Widget _buildSummaryBanner(int totalCount, int takenCount) {
-    final pendingCount = totalCount - takenCount;
-    final double adherenceRatio =
-        totalCount == 0 ? 0.0 : (takenCount / totalCount);
+  Widget _buildSummaryBanner(int totalCount, DaySummary summary) {
+    final takenCount = summary.taken;
+    final pendingCount = summary.pending;
+    final double adherenceRatio = summary.total == 0
+        ? 0.0
+        : (takenCount / summary.total);
     final int adherencePercent = (adherenceRatio * 100).round();
 
     return Container(
@@ -152,7 +415,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
               ),
               const SizedBox(width: 8),
               _buildStatBox(
-                'Bugün Alınan',
+                'Alınan Doz',
                 '$takenCount',
                 Icons.check_circle_rounded,
                 const Color(0xFFA7F3D0),
@@ -180,7 +443,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                   children: [
                     const Flexible(
                       child: Text(
-                        'Günlük Zamanında Alınma Oranı',
+                        'Bugün alınan dozlar',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 11,
@@ -207,7 +470,8 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                     minHeight: 6,
                     backgroundColor: Colors.black26,
                     valueColor: const AlwaysStoppedAnimation<Color>(
-                        Color(0xFF6EE7B7)),
+                      Color(0xFF6EE7B7),
+                    ),
                   ),
                 ),
               ],
@@ -219,7 +483,11 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
   }
 
   Widget _buildStatBox(
-      String title, String count, IconData icon, Color accentColor) {
+    String title,
+    String count,
+    IconData icon,
+    Color accentColor,
+  ) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
@@ -263,16 +531,24 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
     );
   }
 
-  
+  static const _cardStatuses = {
+    'Bekleyenler': DoseStatus.pending,
+    'Alınanlar': DoseStatus.taken,
+    'Gecikenler': DoseStatus.missed,
+    'Atlananlar': DoseStatus.skipped,
+  };
+
   Widget _buildFilterRow({
+    required Iterable<String> filters,
     required String currentFilter,
     required int totalCount,
     required ValueChanged<String> onFilterChanged,
   }) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-      child: Row(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
         children: [
           const Text(
             'Filtre:',
@@ -282,31 +558,26 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
               color: Colors.black54,
             ),
           ),
-          const SizedBox(width: 8),
           _buildFilterChip(
             label: 'Tümü ($totalCount)',
             selected: currentFilter == 'Tümü',
             onSelected: () => onFilterChanged('Tümü'),
           ),
-          const SizedBox(width: 6),
-          _buildFilterChip(
-            label: 'Bekleyenler',
-            selected: currentFilter == 'Bekleyenler',
-            onSelected: () => onFilterChanged('Bekleyenler'),
-          ),
-          const SizedBox(width: 6),
-          _buildFilterChip(
-            label: 'Alınanlar',
-            selected: currentFilter == 'Alınanlar',
-            onSelected: () => onFilterChanged('Alınanlar'),
-          ),
+          for (final label in filters)
+            _buildFilterChip(
+              label: label,
+              selected: currentFilter == label,
+              onSelected: () => onFilterChanged(label),
+            ),
         ],
       ),
     );
   }
 
   Widget _buildMedicationCardsTab(
-      BuildContext context, List<Medication> medications) {
+    BuildContext context,
+    List<Medication> medications,
+  ) {
     if (medications.isEmpty) {
       return Center(
         child: Padding(
@@ -337,7 +608,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Sağ alttaki "Yeni İlaç Ekle" butonuna dokunarak ilk ilaç kartını oluşturabilirsiniz.',
+                'Alttaki "Yeni İlaç Ekle" butonuna dokunarak ilk ilaç kartını oluşturabilirsiniz.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 14, color: Colors.black54),
               ),
@@ -347,16 +618,20 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
       );
     }
 
-    final filtered = medications.where((m) {
-      if (_cardFilter == 'Bekleyenler') return !m.isTakenToday;
-      if (_cardFilter == 'Alınanlar') return m.isTakenToday;
-      return true;
-    }).toList();
+    final status = _cardStatuses[_cardFilter];
+    final matchingIds = _dailyDoses
+        .where((dose) => dose.status == status)
+        .map((dose) => dose.medication.id)
+        .toSet();
+    final filtered = status == null
+        ? medications
+        : medications.where((m) => matchingIds.contains(m.id)).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildFilterRow(
+          filters: _cardStatuses.keys,
           currentFilter: _cardFilter,
           totalCount: medications.length,
           onFilterChanged: (val) => setState(() => _cardFilter = val),
@@ -367,7 +642,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                   child: Text('Seçilen filtreye uygun ilaç kartı bulunmuyor.'),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     return _buildMedicationCard(context, filtered[index]);
@@ -456,7 +731,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            _buildStatusBadge(med.isTakenToday),
+                            _buildStatusBadge(med),
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -473,7 +748,9 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 6),
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF8FAFC),
                             borderRadius: BorderRadius.circular(8),
@@ -496,7 +773,9 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                             ...med.times.map(
                               (t) => Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 4),
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
                                 decoration: BoxDecoration(
                                   color: const Color(0xFFF1F5F9),
                                   borderRadius: BorderRadius.circular(8),
@@ -504,8 +783,11 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(Icons.notifications_outlined,
-                                        size: 13, color: kPrimaryColor),
+                                    const Icon(
+                                      Icons.notifications_outlined,
+                                      size: 13,
+                                      color: kPrimaryColor,
+                                    ),
                                     const SizedBox(width: 4),
                                     Text(
                                       t,
@@ -521,14 +803,16 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFF8FAFC),
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(color: Colors.grey.shade300),
                               ),
                               child: Text(
-                                'SKT: ${med.expiryDate}',
+                                'SKT: ${med.expiryDate.isEmpty ? "Belirtilmedi" : med.expiryDate}',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
@@ -544,8 +828,8 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                 ],
               ),
               const Divider(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
                 children: [
                   TextButton.icon(
                     onPressed: () => _showMedicationDetailsModal(context, med),
@@ -557,9 +841,8 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                     ),
                   ),
                   ElevatedButton.icon(
-                    onPressed: () {
-                      MedicationRepository.instance
-                          .toggleMedicationTaken(med.id);
+                    onPressed: () async {
+                      await _showDoseSelection(context, med);
                     },
                     icon: Icon(
                       med.isTakenToday
@@ -568,16 +851,24 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                       size: 17,
                     ),
                     label: Text(
-                        med.isTakenToday ? 'Bekliyor Yap' : 'Alındı İşaretle'),
+                      med.times.length > 1
+                          ? 'Doz seç'
+                          : med.isTakenToday
+                          ? 'Alımı geri al'
+                          : 'Alındı İşaretle',
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: med.isTakenToday
                           ? Colors.grey.shade200
                           : const Color(0xFF2E7D32),
-                      foregroundColor:
-                          med.isTakenToday ? Colors.black87 : Colors.white,
+                      foregroundColor: med.isTakenToday
+                          ? Colors.black87
+                          : Colors.white,
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                     ),
                   ),
                 ],
@@ -589,7 +880,20 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
     );
   }
 
-  Widget _buildStatusBadge(bool isTaken) {
+  Widget _buildStatusBadge(Medication med) {
+    final isTaken = med.isTakenToday;
+    final statuses = _dailyDoses
+        .where((d) => d.medication.id == med.id)
+        .map((d) => d.status);
+    final label = statuses.toSet().length > 1
+        ? '${statuses.where((s) => s == DoseStatus.taken).length}/${statuses.length} alındı'
+        : isTaken
+        ? 'Alındı'
+        : statuses.contains(DoseStatus.missed)
+        ? 'Gecikti'
+        : statuses.contains(DoseStatus.pending)
+        ? 'Bekliyor'
+        : 'Atlandı';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
@@ -606,12 +910,13 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
           ),
           const SizedBox(width: 4),
           Text(
-            isTaken ? 'Alındı' : 'Bekleniyor',
+            label,
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.bold,
-              color:
-                  isTaken ? const Color(0xFF15803D) : const Color(0xFFB45309),
+              color: isTaken
+                  ? const Color(0xFF15803D)
+                  : const Color(0xFFB45309),
             ),
           ),
         ],
@@ -631,7 +936,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
 
     final filteredLogs = logs.where((log) {
       if (_historyFilter == 'Alınanlar') return log.isTaken;
-      if (_historyFilter == 'Bekleyenler') return !log.isTaken;
+      if (_historyFilter == 'Atlananlar') return !log.isTaken;
       return true;
     }).toList();
 
@@ -640,6 +945,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
       children: [
         _buildFilterRow(
           currentFilter: _historyFilter,
+          filters: const ['Atlananlar', 'Alınanlar'],
           totalCount: logs.length,
           onFilterChanged: (val) => setState(() => _historyFilter = val),
         ),
@@ -649,7 +955,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                   child: Text('Seçilen filtreye uygun geçmiş kaydı yok.'),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   itemCount: filteredLogs.length,
                   itemBuilder: (context, index) {
                     final log = filteredLogs[index];
@@ -658,7 +964,8 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                       margin: const EdgeInsets.only(bottom: 10),
                       color: Colors.white,
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14)),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                       child: ListTile(
                         leading: CircleAvatar(
                           backgroundColor: log.isTaken
@@ -682,7 +989,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                           style: const TextStyle(fontSize: 13),
                         ),
                         trailing: Text(
-                          log.isTaken ? 'ALINDI' : 'BEKLİYOR',
+                          log.isTaken ? 'ALINDI' : 'ATLANDI',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 12,
@@ -756,23 +1063,65 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (context) =>
-                                  AddMedicationScreen(existingMedication: med),
+                              builder: (context) => AddMedicationScreen(
+                                familyId: widget.familyId,
+                                existingMedication: med,
+                              ),
                             ),
                           );
                         },
-                        icon: const Icon(Icons.edit_outlined,
-                            color: kPrimaryColor),
+                        icon: const Icon(
+                          Icons.edit_outlined,
+                          color: kPrimaryColor,
+                        ),
                         tooltip: 'İlacı Düzenle',
                       ),
                       IconButton(
-                        onPressed: () {
-                          MedicationRepository.instance
-                              .deleteMedication(med.id);
-                          Navigator.pop(context);
+                        onPressed: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('İlaç silinsin mi?'),
+                              content: Text(
+                                '${med.customName} ve hatırlatıcıları kaldırılacak. Geçmiş kayıtları korunacak.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Vazgeç'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Sil'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (!context.mounted || confirmed != true) return;
+                          try {
+                            await MedicationsRepository().deleteMedication(
+                              widget.familyId,
+                              med.id,
+                            );
+
+                            if (!context.mounted) return;
+
+                            Navigator.pop(context);
+                          } catch (e) {
+                            if (!context.mounted) return;
+
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('İlaç silinemedi: $e'),
+                                backgroundColor: Colors.redAccent,
+                              ),
+                            );
+                          }
                         },
-                        icon: const Icon(Icons.delete_outline,
-                            color: Colors.redAccent),
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          color: Colors.redAccent,
+                        ),
                         tooltip: 'İlacı Sil',
                       ),
                     ],
@@ -801,7 +1150,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Son Kullanma Tarihi (SKT): ${med.expiryDate}',
+                          'Son Kullanma Tarihi (SKT): ${med.expiryDate.isEmpty ? "Belirtilmedi" : med.expiryDate}',
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
@@ -813,7 +1162,7 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  // Özel Kullanım Notu Kutusu 
+                  // Özel Kullanım Notu Kutusu
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
@@ -829,8 +1178,11 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.notes_rounded,
-                                size: 16, color: kPrimaryColor),
+                            Icon(
+                              Icons.notes_rounded,
+                              size: 16,
+                              color: kPrimaryColor,
+                            ),
                             SizedBox(width: 6),
                             Text(
                               'Kullanım Şekli / Özel Not:',
@@ -887,13 +1239,19 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                   Wrap(
                     spacing: 8,
                     children: med.times
-                        .map((t) => Chip(
-                              avatar: const Icon(Icons.notifications_outlined,
-                                  size: 18, color: kPrimaryColor),
-                              label: Text(t),
-                              backgroundColor:
-                                  kPrimaryColor.withValues(alpha: 0.12),
-                            ))
+                        .map(
+                          (t) => Chip(
+                            avatar: const Icon(
+                              Icons.notifications_outlined,
+                              size: 18,
+                              color: kPrimaryColor,
+                            ),
+                            label: Text(t),
+                            backgroundColor: kPrimaryColor.withValues(
+                              alpha: 0.12,
+                            ),
+                          ),
+                        )
                         .toList(),
                   ),
                   const Divider(height: 28),
@@ -902,24 +1260,35 @@ class _FamilyPanelScreenState extends State<FamilyPanelScreen> {
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                   ),
                   const SizedBox(height: 8),
-                  ...med.history.map(
-                    (h) => ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        h.isTaken ? Icons.check_circle : Icons.schedule,
-                        color: h.isTaken ? Colors.green : Colors.orange,
-                      ),
-                      title: Text(h.actionTime),
-                      subtitle: Text('Planlanan Saat: ${h.scheduledTime}'),
-                      trailing: Text(
-                        h.isTaken ? 'Alındı' : 'Bekleniyor',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: h.isTaken ? Colors.green : Colors.orange,
+                  if (_historyError)
+                    const Text('Geçmiş yüklenemedi.')
+                  else if (_history == null)
+                    const CircularProgressIndicator()
+                  else if (!_history!.any((h) => h.medicationId == med.id))
+                    const Text('Son 30 günde işlem kaydı yok.')
+                  else
+                    ..._history!
+                        .where((h) => h.medicationId == med.id)
+                        .map(
+                          (h) => ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              h.isTaken ? Icons.check_circle : Icons.schedule,
+                              color: h.isTaken ? Colors.green : Colors.orange,
+                            ),
+                            title: Text(h.actionTime),
+                            subtitle: Text(
+                              'Planlanan Saat: ${h.scheduledTime}',
+                            ),
+                            trailing: Text(
+                              h.isTaken ? 'Alındı' : 'Atlandı',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: h.isTaken ? Colors.green : Colors.orange,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             );

@@ -1,284 +1,107 @@
-# 💊 İlaç Takip Sistemi
+# İlaç Dostum
 
-> Yaşlı bireylerin ilaçlarını daha kolay, güvenli ve düzenli takip edebilmesi; aile üyelerinin de ilaç kullanım durumunu izleyebilmesi için geliştirilen mobil uygulama projesi.
+İlaç Dostum, ilaç planını hazırlayan aile üyesiyle planı takip eden yaşlı bireyi aynı kayıtta buluşturan bir Flutter uygulamasıdır. Aile üyesi kutuyu tarayıp ilaca “Sabah hapım” gibi tanıdık bir ad verir. Yaşlı birey telefonunda yaklaşan saati görür, kutunun adını dinler ve ilacı aldığında kaydeder. Aile üyesi de kullanım geçmişini kendi panelinden izler.
 
-## 📌 Proje hakkında
+**21 Aralık 2026 · Entegre sunum sürümü**
+[Uygulama girişi](lib/main.dart) · [Veri modeli](DATA_MODEL.md) · [OCR deney sonuçları](ocr_python/OCR_DENEME_2026-12-13.md) · [Redmi test günlüğü](ANDROID_BILDIRIM_TESTI.md)
 
-İlaç Takip Sistemi, özellikle yaşlı kullanıcıların ilaç isimlerini ve son kullanma tarihlerini görüntüden okuyabilmesini, ilaç saatlerini takip edebilmesini ve ilaç bilgilerine erişebilmesini hedefler. Aile üyeleri de kendilerine ait panel üzerinden ilaç planını ve kullanım kayıtlarını takip edebilecektir.
+## Bir ilaç kartının yolculuğu
 
-Proje geliştirme aşamasındadır. Aşağıdaki özelliklerin bazıları prototip olarak hazırlanmış, bazıları ise entegrasyon veya test aşamasındadır. Bu README, tamamlanmamış özellikleri çalışıyor gibi göstermemek için hedeflenen özellikleri ve mevcut ilerlemeyi ayrı tutar.
-
-### 🎯 Hedeflenen özellikler
-
-- **Kamera ve OCR:** İlaç kutusu fotoğrafından ilaç adı ve son kullanma tarihinin okunması.
-- **İlaç adı eşleştirme:** OCR sonucunun ilaç listesiyle karşılaştırılması.
-- **Sesli okuma:** İlaç bilgilerinin Türkçe seslendirilmesi.
-- **Yaşlı kullanıcı ekranı:** Büyük, anlaşılır arayüz ve ilaç hatırlatmaları.
-- **Aile paneli:** İlaç kartları, ilaç ekleme ve kullanım geçmişinin takibi.
-- **Veri yönetimi:** Firebase üzerinde kullanıcı, ilaç ve takip bilgilerinin yönetilmesi.
-
-> ⚠️ **Sağlık uyarısı:** OCR ve ilaç eşleştirme sonuçları hatalı olabilir. Kullanıcı, ilaç adını, dozunu ve son kullanma tarihini kutu/etiket üzerinden doğrulamalıdır. Uygulama tıbbi tavsiye yerine geçmez.
-
-## 🛠️ Teknolojiler
-
-| Alan | Teknoloji |
-| --- | --- |
-| Mobil uygulama | Flutter / Dart |
-| Backend ve veri | Firebase (Authentication, Firestore; geliştirme aşamasında) |
-| OCR prototipi | Python, EasyOCR, OpenCV |
-| Metin işleme ve eşleştirme | Regex, RapidFuzz |
-| Kaynak kod yönetimi | Git ve GitHub |
-| Görev takibi | GitHub Issues ve Projects |
-
-Python OCR modülünün Flutter ile bağlantısı henüz entegrasyon aşamasındadır. Python betiklerinin mobil uygulamada doğrudan çalıştığı varsayılmamalıdır.
-
-## 👥 Ekip ve görev dağılımı
-
-| Kişi | Sorumluluk | Başlangıç branch'i |
+| Adım | Kullanıcının gördüğü | İlgili kod |
 | --- | --- | --- |
-| Yakup | Kamera, OCR, son kullanma tarihi tespiti, koordinasyon | `yakup-ocr` |
-| Hikmet | Yaşlı kullanıcı ekranları, erişilebilirlik, hatırlatma işlevleri | `hikmet-arayuz` |
-| Yaman | Aile paneli, ilaç kartları, ilaç ekleme | `aile-paneli` |
-| Joud | Sesli okuma, ilaç veri listesi ve eşleştirme | `joud-ses` |
-| Tuana | Firebase, veri tabanı, güvenlik kuralları ve backend | `tuana-backend` |
+| 1. Eşleştirme | Aile üyesi bir profil oluşturur ve tek kullanımlık kod üretir. Telefonda **Yaşlıyım** seçilerek kod girilir. Aynı profile yeni bir yaşlı oturumu bağlanırsa öncekinin erişimi sona erer. | [Oturum ekranları](lib/screens/auth) · [Aile servisi](lib/data/services/family_service.dart) |
+| 2. Kutu tarama | Aile üyesi kameradan veya galeriden fotoğraf seçer. Ürün adı ve varsa son kullanma tarihi ayrı ayrı kontrol edilerek forma aktarılır. | [Üç adımlı form](lib/add_medication_screen.dart) · [OCR servisi](ocr_python/api.py) |
+| 3. Planlama | Özel ad, kutudaki ad ve hatırlatma saatleri kaydedilir. Firestore değişiklikleri bağlı telefona iletir. | [İlaç kayıtları](lib/data/repositories/medications_repository.dart) · [Android plan servisi](android/app/src/main/kotlin/com/example/its/PlanService.kt) |
+| 4. Erişilebilir kullanım | Ana ekranda profil adı, günün planı ve kırmızı acil durum kartı bulunur. Yazı boyutu ve yüksek kontrast ayarlanabilir. Tansiyon ve nabız kaydedilebilir. | [Yaşlı paneli](lib/modules/hikmet/screens) |
+| 5. Sesli tanıma | **İlaç Adını Dinle** ekranında fotoğraf çekilir veya galeriden seçilir. Doğrulanabilen tek bir etkin kart varsa özel ad, aksi halde tanınan marka seslendirilir. **Tekrar dinle** aynı adı yeni tarama yapmadan okur. | [Sesli okuma ekranı](lib/modules/hikmet/screens/magnifier/magnifier_screen.dart) · [Eşleştirme](lib/modules/joud/features/drug_match) |
+| 6. Takip | **SUSTUR** yalnızca alarmı durdurur. İlacın alındığı ayrıca kaydedilir. Aile paneli alınan, bekleyen, geciken ve atlanan dozları gösterir. | [Aile paneli](lib/family_panel_screen.dart) · [Alım kayıtları](lib/data/repositories/intake_repository.dart) |
 
-Bu branch'ler ilk çalışmalar için oluşturulmuştur. **Yeni özelliklerde güncel `main` üzerinden yeni branch açılır.**
+## GitHub üzerinden nasıl çalıştık?
 
-## 📁 Proje yapısı
+İlk aşamada beş ekip üyesi kendi modülünü ayrı bir dalda geliştirdi. Aile paneli deponun başlangıç kodunu oluşturdu. Modülleri ortak veri modeli ve tek giriş ekranı etrafında birleştirdik. Aşağıdaki bağlantılar doğrudan kod geçmişine gider.
 
-Repository zaman içinde değişecektir. Şu anki çalışmalardan bilinen ana parçalar:
+| Ekip üyesi | Çalışma dalı | İlk katkı ve sorumluluk |
+| --- | --- | --- |
+| Yaman | `yaman-aile-paneli` | [Aile paneli, kartlar ve ekleme formu](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/57078f59b806d959ccd62aae837101c462630e21) |
+| Yakup | `yakup-ocr` | [Python OCR ve tarih ayrıştırma](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/31049adced6de96b452751cb785f1945269adff9), modüllerin entegrasyonu |
+| Tuana | `tuana-backend` | [Firebase bağlantısı](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/3ec2e592991003de5f0d519624ea9a744ba1172a), [modeller](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/782a28073194f50d2d95a16f3745bc63f234b82a), [veri erişimi](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/e1e49e8b9bd9ebe8c42a943a7aad10c32fd42a28) ve [kurallar](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/bf32cbfc39f8882c5ba5dd9ea5e332e5ad3da6a0) |
+| Hikmet | `hikmet-arayuz` | [Yaşlı arayüzü, erişilebilirlik ve hatırlatmalar](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/248e2e1ff262ea5836c77cbc59a8879c51c3ff0e) |
+| Joud | `joud-ses` | [Türkçe seslendirme, ilaç kataloğu ve eşleştirme](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/775eae723b07c418433d07bbd9485de2bb216185) |
 
-```text
-ilac_takip_uygulamasi/
-├── lib/                  # Mevcut Flutter uygulamasının Dart kodları
-├── android/              # Flutter Android yapılandırması
-├── ios/                  # Flutter iOS yapılandırması (varsa)
-├── ocr_python/           # Python OCR ve tarih tespit betikleri
-├── pubspec.yaml          # Flutter bağımlılıkları
-└── README.md             # Bu rehber
-```
+- **12 Kasım** — İlk OCR modülü [PR #1](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/pull/1) ile, ortak çalışma rehberi [PR #3](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/pull/3) ile `main` dalına alındı.
+- **13 Kasım** — [Veri modeli](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/9a6c180545d0619aa51f2b9cb8ac3dd0bcb4894c) ve [ekran bağlantı planı](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/b43a7ae3195494c2a0c877d7190b390d2d869208) yazıldı. Kimlik doğrulama, aileye katılım ve fotoğraf saklama ayrı değişikliklerle geliştirildi.
+- **16–17 Kasım** — `integration/ilac-takip` dalında [Firebase altyapısı](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/d6ca8e804d23a574af8693634334ba9ff7c0b76c), [oturum yönlendirmesi](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/0fc02328f4b6e10a08bcd4357b48bf6bc8a2449c), [yaşlı arayüzü](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/27c2310d71589f8f4631ebaa7058ece46cb5417e) ve [sesli eşleştirme](https://github.com/yakupsmustafa/ilac_takip_uygulamasi/commit/8e889cc0a1fad9b7ce37ec12d7903522c48dab43) bir araya getirildi.
+- **Aralık** — Kök Flutter uygulamasında iki panel aynı veri akışına bağlandı. Gerçek kutu fotoğrafları, dar ekranlar, kullanıcı geri bildirimi ve fiziksel telefondaki alarm denemeleriyle arayüz sadeleştirildi. Son denemede bilgisayar ve Redmi arasında USB olmadan OCR, tekrar dinleme ve kilitli alarm çalıştı.
 
-Hikmet'in ayrı Flutter projesi ilk aşamada `hikmet_flutter/` gibi ayrı bir klasörde korunabilir. Bu geçici yapı, tek uygulama hâline entegrasyonun tamamlandığı anlamına gelmez. Klasörler için son karar, ilgili Pull Request incelemesinde verilir.
+[İlk Git çalışma rehberi](GELISTIRME_REHBERI.md) ve [entegrasyon planı](ENTEGRASYON_PLANI.md) süreç arşividir. Güncel uygulama depo kökünden çalıştırılır. `hikmet_flutter/` ve `joud_flutter/` bağımsız geliştirme çalışmalarını korur.
 
----
+## Sonuçlar ve sınırlar
 
-# 🚀 Git ve GitHub kullanım rehberi
-
-## 1. Temel kavramlar
-
-| Kavram | Anlamı |
+| Kontrol | Gözlem |
 | --- | --- |
-| **Repository (repo)** | Projenin Git ile takip edilen dosyalarının ve geçmişinin bulunduğu alan. |
-| **Clone** | GitHub'daki repository'nin bilgisayara ilk kez indirilmesi. |
-| **Branch** | Ana kodu bozmadan ayrı bir geliştirme hattı. |
-| **main** | İncelenmiş ve ortak kullanıma alınmış kodların bulunduğu ana branch. |
-| **Pull** | Uzak repository'deki yeni commit'leri bilgisayara alma ve mevcut branch'e uygulama. |
-| **Add / Stage** | Commit'e girecek değişiklikleri seçme. |
-| **Commit** | Seçilen değişikliklerin yerel Git geçmişine kaydı. |
-| **Push** | Yerel commit'leri GitHub'a gönderme. |
-| **Pull Request (PR)** | Bir branch'teki değişikliklerin `main` ile birleştirilmesi için inceleme isteği. |
-| **Merge** | Onaylanan değişiklikleri hedef branch ile birleştirme. |
-| **Issue** | Yapılacak işin, hatanın veya geliştirmenin takip kaydı. |
+| Flutter | 97 test geçti. `flutter analyze --no-pub lib test` sorun bildirmedi. Web ve Android debug derlemeleri tamamlandı. |
+| Python | [Tarih ayrıştırma modülünün iki testi](ocr_python/test_tarih.py) geçti. |
+| OCR | Tek kutulu 27 görselin 23’ünde ilk öneri doğru marka ailesiydi. Dört görselde öneri çıkmadı. Aynı görseller geliştirme sırasında kullanıldı. Bu oran bağımsız bir doğruluk ölçümü değildir. |
+| Son kullanma tarihi | Okunabilir damga bulunan iki örnekte ay ve yıl doğru ayrıştırıldı. Tarih arka yüzdeyse ön yüz fotoğrafı yeterli olmayabilir. |
+| Fiziksel cihaz | Redmi Note 8, Android 11. Telefon kilitliyken ses duyuldu. USB’siz denemede ekran kapalı kaldı. Titreşim hissedilmedi. Hedef süre 30 saniye, tam otomatik süre doğrulanmadı. |
 
-**Kısa fark:** `clone` ilk indirmedir; `pull` mevcut yerel projeyi günceller; `push` yerel commit'leri GitHub'a gönderir. GitHub'a kod göndermek, otomatik olarak `main` branch'ine birleştirmek değildir.
+**Demo ortamı** bilgisayarda Firebase Emulator Suite ve Python OCR servisini kullanır. Kablosuz testte Redmi’nin erişim noktası ve ADB bağlantısı kullanıldı. Yeni planların ulaşması için bağlantı ve plan servisi gerekir. Android ayarlarından zorla durdurma, yeniden başlatma ve uzun süreli uyku sonrası kesintisiz çalışma doğrulanmadı.
 
-## 2. İlk kurulum: Clone
+**Kullanım sınırı** — OCR hatalı okuyabilir. Marka eşleşmesi ürünün dozunu veya ambalajını doğrulamaz. Uygulama tıbbi karar vermek için tasarlanmamıştır. Demoda örnek veriler kullanın.
 
-Bilgisayarınızda Git kurulu olmalıdır. Terminal (PowerShell veya VS Code Terminal) açın ve projeyi saklamak istediğiniz klasöre geçin.
+## Yerel demoyu çalıştırma
+
+Deneme ortamı Flutter 3.50.0, Dart 3.14.0, Python 3.11, Node.js, npm ve Java 21 kullandı. Android için SDK ve ADB gerekir. Aşağıdaki PowerShell komutlarını depo kökünde çalıştırın. İlk OCR açılışında EasyOCR model indirmesi zaman alabilir.
 
 ```powershell
-git --version
 git clone https://github.com/yakupsmustafa/ilac_takip_uygulamasi.git
 cd ilac_takip_uygulamasi
+flutter pub get
+npm --prefix firebase_tests ci
+python -m venv ocr_python/.venv
+.\ocr_python\.venv\Scripts\python.exe -m pip install -r ocr_python/requirements.txt
 ```
 
-Repository **private** olduğundan GitHub hesabınızın erişim yetkisi ve uygun kimlik doğrulaması gerekir. `git clone` işlemi normalde yalnızca **bir kez** yapılır; her değişiklikte yeniden klonlamayın.
-
-İlk defa Git kullanıyorsanız kendi bilgilerinizle yapılandırın:
+**1. terminal** — Yerel kimlik doğrulama ve Firestore
 
 ```powershell
-git config --global user.name "Ad Soyad"
-git config --global user.email "github-icin-kullandiginiz-eposta"
+npx firebase-tools@15.39.0 emulators:start --only auth,firestore --project demo-ilac-takip
 ```
 
-## 3. İlk kod yüklemesi: Önceden oluşturulmuş branch
-
-İlk çalışmaları için ekip branch'leri önceden açılmıştır. Klonlama sonrasında kendi branch'inize geçin:
+**2. terminal** — Emülatör hazır olduğunda boş demo için örnek veriyi bir kez yükleyin ve OCR servisini başlatın. Sonraki açılışlarda veri mevcutsa ilk iki satırı atlayın.
 
 ```powershell
-git switch hikmet-arayuz
-# Joud:  git switch joud-ses
-# Tuana: git switch tuana-backend
+$env:SEED_PROJECT_ID = 'demo-ilac-takip'
+node firebase_tests/seed/seed_demo.js --presentation
+.\ocr_python\.venv\Scripts\python.exe -m uvicorn api:app --app-dir ocr_python --host 127.0.0.1 --port 8765 --no-access-log
 ```
 
-Mevcut çalışmanızı önce yedekleyin. Kodları ortak repository içine yerleştirirken başka ekip üyelerinin dosyalarını silmeyin veya üzerine yazmayın. Özellikle ayrı Flutter projelerinde `lib/main.dart`, `pubspec.yaml` ve platform dosyaları çakışabilir. Önce uygun ayrı klasörde koruyun, entegrasyonu ayrıca planlayın.
+**3. terminal** — Aile paneli
 
 ```powershell
-git status
-git add <ilgili-klasor-veya-dosya>
-git diff --cached --stat
-git commit -m "Ilk modul eklendi"
-git push -u origin <kendi-branch-adiniz>
+flutter build web --no-wasm-dry-run --dart-define=USE_EMULATOR=true --dart-define=EMULATOR_HOST=127.0.0.1 --dart-define=OCR_URL=http://127.0.0.1:8765
+python -m http.server 7357 --bind 127.0.0.1 --directory build/web
 ```
 
-`<...>` bölümleri örnek yer tutucudur; kendi gerçek klasör veya branch adınızı yazın. `git add .` kullanılabilir ancak önce `git status`, sonra `git diff --cached` ile hangi dosyaların eklendiğini kontrol edin.
+[Yerel paneli](http://localhost:7357/) açın. Örnek aile hesabı ve davet kodu ikinci terminalde gösterilir. Telefon olmadan iki paneli görmek için ikinci bir tarayıcı profili kullanabilirsiniz. Android alarmı için fiziksel cihaz gerekir.
 
-GitHub'da **Compare & pull request** seçin; **base: `main`**, **compare: kendi branch'iniz** olacak. PR açın ve inceleme bekleyin. Doğrudan merge yapmayın.
-
-## 4. Her yeni özellik veya hata düzeltmesi
-
-Örnek: Hikmet yeni bir ilaç hatırlatma ekranı ekleyecek.
-
-**A. Önce mevcut çalışmalarınızın kaydedilmiş olduğundan emin olun:**
+**4. terminal** — USB hata ayıklama izni verilmiş tek Android cihazla
 
 ```powershell
-git status
+adb reverse tcp:9099 tcp:9099
+adb reverse tcp:8080 tcp:8080
+adb reverse tcp:8765 tcp:8765
+flutter run --dart-define=USE_EMULATOR=true --dart-define=EMULATOR_HOST=127.0.0.1 --dart-define=OCR_URL=http://127.0.0.1:8765
 ```
 
-Kaydedilmemiş değişiklikler varsa bunları önce commit edin veya güvenli şekilde saklayın. **`git reset --hard` kullanarak değişiklikleri silmeyin.**
+Telefonda **Yaşlıyım** seçeneğini açın ve davet kodunu girin. Kod kullanılmışsa aile panelinde profil menüsünden yenisini oluşturun. Bildirim ve alarm izinlerini kontrol edin. Aile panelinden birkaç dakika sonraya bir test kartı ekleyin. Örnek kişisel ad denemesi için kutudaki resmî adı ve özel adı ayrı alanlara yazın.
 
-**B. Güncel `main` üzerinden yeni branch oluşturun:**
+## Testleri tekrarlama
 
 ```powershell
-git switch main
-git pull --ff-only origin main
-git switch -c feature/hikmet-hatirlatma-ekrani
+flutter test
+flutter analyze lib test
+.\ocr_python\.venv\Scripts\python.exe -B -m unittest discover -s ocr_python
 ```
 
-**C. Kodunuzu değiştirin ve test edin.**
-
-**D. Değişiklikleri inceleyip commit oluşturun:**
-
-```powershell
-git status
-git add lib/
-git diff --cached
-git commit -m "Hatirlatma ekrani gelistirildi"
-```
-
-`git add lib/` sadece örnektir; gerçekten değiştirdiğiniz dosyaları seçin. Silinen dosyaların da commit'e girebileceğini unutmayın.
-
-**E. Yeni branch'i GitHub'a gönderin:**
-
-```powershell
-git push -u origin feature/hikmet-hatirlatma-ekrani
-```
-
-**F. PR açın:** `feature/hikmet-hatirlatma-ekrani` → `main`. Açıklamada neler değiştiğini, nasıl test edildiğini ve ilgili Issue numarasını yazın.
-
-**G. PR üzerinde düzeltme istenirse:** Aynı branch üzerinde değiştirip tekrar `git add`, `git commit`, `git push` yapın. Açık PR otomatik güncellenir; yeni PR açmanız gerekmez.
-
-**H. PR merge edildikten sonra:**
-
-```powershell
-git switch main
-git pull --ff-only origin main
-```
-
-Sonraki işe bu güncel `main` üzerinden yeni branch açarak başlayın.
-
-## 5. Günlük kullanılan Git komutları
-
-| Komut | İşlevi |
-| --- | --- |
-| `git status` | Değişen, yeni ve silinen dosyaları gösterir. |
-| `git branch` | Yerel branch'leri listeler. |
-| `git branch -a` | Yerel ve uzak branch'leri listeler. |
-| `git branch --show-current` | Aktif branch'i gösterir. |
-| `git switch main` | `main` branch'ine geçer. |
-| `git switch -c feature/isim` | Yeni branch oluşturup ona geçer. |
-| `git fetch origin` | Uzak değişiklikleri indirir; çalışma dosyalarına uygulamaz. |
-| `git pull --ff-only origin main` | Güncel `main` değişikliklerini, mümkünse hızlı ileri sararak alır. |
-| `git add dosya.py` | Belirli bir dosyayı commit için hazırlar. |
-| `git add -A` | Tüm ekleme, düzenleme ve silmeleri hazırlar; dikkatli kullanın. |
-| `git diff` | Henüz stage edilmemiş değişiklikleri gösterir. |
-| `git diff --cached` | Commit'e girecek değişiklikleri gösterir. |
-| `git restore --staged dosya.py` | Dosyayı commit hazırlığından çıkarır; çalışma dosyasını silmez. |
-| `git commit -m "Aciklama"` | Yerel değişiklik kaydı oluşturur. |
-| `git push -u origin branch-adi` | Branch'i GitHub'a gönderir ve takip bağlantısı kurar. |
-| `git log --oneline -5` | Son 5 commit'i gösterir. |
-
-### Dosya ekleme, değiştirme ve silme
-
-- **Ekleme:** Dosyayı uygun klasöre oluşturun, `git add dosya` ile hazırlayın.
-- **Değiştirme:** Dosyayı düzenleyin, test edin, `git diff` ile kontrol edin, commit edin.
-- **Silme:** Silmenin doğru olduğundan emin olun; `git rm dosya` ile silme işlemini stage edin. Başka ekip üyesinin dosyasını izinsiz silmeyin.
-- **Yanlışlıkla stage etme:** `git restore --staged dosya` ile yalnızca stage'den çıkarın.
-
-## 6. Pull Request inceleme ve birleştirme
-
-1. PR açan kişi değişiklikleri ve test sonucunu açıklar.
-2. Proje sorumlusu **Files changed** sekmesinden dosyaları inceler.
-3. Gerekirse düzeltme ister; geliştirici aynı branch'e yeni commit gönderir.
-4. Çakışma varsa ilgili geliştiriciyle çözülür ve yeniden test edilir.
-5. Onaylanan PR `main` branch'ine merge edilir.
-6. Herkes bir sonraki geliştirmeden önce yerel `main` branch'ini günceller.
-
-> **Not:** Branch koruma kuralının gerçekten uygulandığı GitHub planı ve repository ayarlarında doğrulanmalıdır. Private repository'de bir kuralın kaydedilmiş olması tek başına uygulandığını kanıtlamaz.
-
-## 7. GitHub Issues ve Projects ile görev takibi
-
-Repository'nin **Issues** sekmesinde her özellik veya hata için bir Issue açın:
-
-- **Başlık:** Yapılacak işin açık adı (ör. `OCR doğruluk testlerini tamamla`).
-- **Açıklama:** Amaç, kapsam, kabul kriterleri ve test yöntemi.
-- **Assignee:** İşi yapacak kişi.
-- **Project:** `İlaç Takip Sistemi`.
-- **Durum:** `Todo` → `In Progress` → `Done`.
-
-Kod değişikliği için PR açarken açıklamaya `Closes #ISSUE_NUMARASI` yazabilirsiniz. PR varsayılan branch'e birleştirildiğinde uygun koşullarda ilgili Issue otomatik kapanır. İş tamamlanmadan Issue'yu kapatmayın.
-
-### Önerilen görevler
-
-| Görev | Sorumlu | Önerilen durum |
-| --- | --- | --- |
-| Python OCR ilk sürümü | Yakup | Done |
-| Aile paneli ilk sürümü | Yaman | Done (ilk sürüm) |
-| Yaşlı uygulaması geliştirme ve ilk PR | Hikmet | In Progress |
-| Sesli okuma ve eşleştirme ilk PR | Joud | In Progress |
-| Firebase/backend ilk PR | Tuana | In Progress |
-| İki Flutter uygulamasının entegrasyonu | Hikmet + Yaman | Todo |
-| Python OCR–Flutter entegrasyonu | Yakup + ilgili ekip üyeleri | Todo |
-| Uçtan uca test ve erişilebilirlik | Tüm ekip | Todo |
-
-Bu tablo planlama önerisidir; GitHub Issues ve Projects kayıtları ayrıca oluşturulmalıdır.
-
-## 8. Ekip çalışma kuralları
-
-1. **`main` branch'ine doğrudan push yapmayın.** Her değişiklik PR ile gelsin.
-2. **Yeni özellik veya hata düzeltmesi için güncel `main` üzerinden yeni branch açın.** Açık PR üzerindeki düzeltmeler aynı branch'te yapılır.
-3. **Başkasının kodunu habersiz silmeyin veya üzerine yazmayın.** Ortak dosya değişikliklerini PR'da açıkça belirtin.
-4. **Şifre, token, servis hesabı anahtarı, `.env`, `.venv`, `build/` ve kişisel/gerçek hasta verilerini yüklemeyin.** `.gitignore` kurallarını kontrol edin.
-5. **Küçük ve anlamlı commit'ler oluşturun.** Örnek: `OCR tarih ayristirma duzeltildi`.
-6. **Test edilmemiş kodu tamamlandı diye işaretlemeyin.** PR'da yapılan testleri yazın.
-7. **İki kişinin aynı dosyada çalışması gerekiyorsa önceden haberleşin.** Çakışma çözümünde kodları kaybetmemek için aceleyle `force push` yapmayın.
-8. **İlaç bilgilerinin doğruluğunu kullanıcıya onaylatın.** OCR sonucundan otomatik ilaç/doz kararı vermeyin.
-
-## 9. Sık karşılaşılan durumlar
-
-**`nothing to commit, working tree clean`**: Kaydedilecek yeni değişiklik yoktur. Kodlar daha önce commit edilmiş olabilir veya yanlış klasörde olabilirsiniz.
-
-**`Everything up-to-date`**: GitHub'a gönderilecek yeni commit yoktur.
-
-**`fatal: not a git repository`**: Terminali repository klasöründe açın (`cd ilac_takip_uygulamasi`).
-
-**`rejected (non-fast-forward)`**: Uzak branch'te sizde olmayan commit'ler vardır. Önce `git fetch origin` ile durumu inceleyin; ekip arkadaşınızın commit'lerini ezmek için `--force` kullanmayın.
-
-**Merge conflict**: İki geliştirme aynı satırları değiştirmiş olabilir. Çakışan dosyaları dikkatlice karşılaştırın, doğru kodu koruyun ve test edin. Emin değilseniz PR'ı birleştirmeden yardım isteyin.
-
-**Kod GitHub'da var ama `main` içinde yok**: Kod yalnızca geliştirme branch'ine push edilmiş olabilir. PR açılması ve merge edilmesi gerekir.
-
----
-
-## 📍 Geliştirme durumu
-
-- [x] Ortak GitHub repository ve ekip branch'leri
-- [x] Python OCR prototipinin `main` branch'ine alınması (PR #1)
-- [x] Aile panelinin ilk çalışmasının repository'de bulunması
-- [x] GitHub Projects panosunun oluşturulması
-- [ ] Hikmet, Joud ve Tuana çalışmalarının PR üzerinden incelenmesi
-- [ ] Flutter modüllerinin tek uygulamada birleştirilmesi
-- [ ] OCR, sesli okuma ve Firebase entegrasyonları
-- [ ] Uçtan uca testler ve erişilebilirlik doğrulaması
-
-**Son güncelleme:** 12 Kasım 2026
+[Firestore kural testleri](firebase_tests/rules) yerel kayıtları temizleyebildiği için ayrı bir test emülatöründe çalıştırılmalıdır. Yukarıdaki Flutter test sayısına dahil değildir.

@@ -31,6 +31,15 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/android/build/
+/android/.kotlin/
+*.bak
+/Sunum.ps1
+/Sunum-WiFi.ps1
+/SUNUM_NOTLARI.md
+/ENTEGRASYON_TESLIM_2026-12-13.md
+/Ilac_Dostum_Codex_Devir_Teslim.pdf
+/hikmet_flutter/build/
 /coverage/
 
 # Symbolication related
@@ -46,3 +55,19 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Gizli bilgiler (asla GitHub'a yuklenmez)
+# Not: lib/firebase_options.dart ve android/app/google-services.json gizli degildir,
+# ekibin ayni Firebase projesine baglanabilmesi icin repoda tutulur.
+*-firebase-adminsdk-*.json
+service-account*.json
+serviceAccountKey*.json
+.env
+.env.*
+
+# Firebase CLI ve Emulator gecici dosyalari
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+database-debug.log*

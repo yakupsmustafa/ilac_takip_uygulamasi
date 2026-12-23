@@ -1,0 +1,12 @@
+{
+    "name": "Hikmet: Yaşlı Asistanı",
+    "short_name": "Hikmet",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#0D47A1",
+    "theme_color": "#0D47A1",
+    "description": "Yaşlılar için Erişilebilir İlaç Hatırlatıcı ve Sağlık Takip Uygulaması",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false
+}
+

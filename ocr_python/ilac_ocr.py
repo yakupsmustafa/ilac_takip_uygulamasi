@@ -5,7 +5,7 @@ import cv2
 import easyocr
 from rapidfuzz import process, fuzz
 
-from tarih_ayristir import tarih_bul, suresi_gecmis
+from tarih_ayristir import ANAHTAR, tarih_bul, suresi_gecmis
 
 # Test listesi. Sonra TİTCK listesiyle değişecek.
 ILAC_LISTESI = ["ACTIFED", "ACTIGRIP", "ABIMONO", "SOLGAR", "BENAGOL"]
@@ -17,7 +17,10 @@ def tara(yol, ad_esik=0.3, tarih_esik=0.2, min_skor=80):
     img = cv2.imread(yol)
     if img is None:
         return {"hata": f"görsel okunamadı: {yol}"}
+    return goruntu_tara(img, ad_esik, tarih_esik, min_skor)
 
+
+def goruntu_tara(img, ad_esik=0.3, tarih_esik=0.2, min_skor=80):
     sonuclar = reader.readtext(img)
 
     # İlaç adı: yüksek güvenli satırlar + kelimeleri, listeyle bulanık eşleştir
@@ -35,8 +38,22 @@ def tara(yol, ad_esik=0.3, tarih_esik=0.2, min_skor=80):
             en_iyi = (s[0], s[1])
 
     # Tarih: SKT satırı düşük güvenli okunabildiği için eşik daha düşük
-    tam_metin = " ".join(m for _, m, g in sonuclar if g >= tarih_esik)
+    tam_metin = "\n".join(m for _, m, g in sonuclar if g >= tarih_esik)
     tarih, kaynak = tarih_bul(tam_metin)
+
+    # Yan yüzdeki damga genellikle ön yüze göre dikeydir. Yalnızca
+    # etiketli tarihleri kabul et, kısıtlı alfabeyi marka metnine katma.
+    if kaynak not in ("anahtar", "belirsiz"):
+        for yon in (cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_90_CLOCKWISE):
+            satirlar = reader.readtext(
+                cv2.rotate(img, yon), mag_ratio=1.5,
+                allowlist="SsKkTtEXPe xp:.0123456789/-")
+            damga = " ".join(m for _, m, g in satirlar
+                             if g >= tarih_esik or (g >= 0.1 and ANAHTAR.fullmatch(m.upper())))
+            aday, etiket = tarih_bul(damga)
+            if etiket in ("anahtar", "belirsiz"):
+                tarih, kaynak = aday, etiket
+                break
 
     return {
         "ilac_adi": en_iyi[0] if en_iyi else None,
